@@ -53,8 +53,9 @@ def outcome(signal, bars, seen):
             entered = fresh = True
         if bar["low"] <= stop if buy else bar["high"] >= stop:
             return "stop", -1.0, end.isoformat()
-        # In the candle of the entry the target may have been touched before the entry, so it does not count there.
-        if not fresh and (bar["high"] >= target if buy else bar["low"] <= target):
+        # With a limit entry the target may have been touched before the entry, so it does not count in that candle. A stop
+        # entry lies between the old price and the target, so there the entry always came first.
+        if (not fresh or signal["entry_type"] == "stop") and (bar["high"] >= target if buy else bar["low"] <= target):
             return "target", round(abs(target - entry) / abs(entry - stop), 2), end.isoformat()
     if entered:
         return "entered", None, None
@@ -91,6 +92,12 @@ def numbers(body):
     return [float(v) for v in values]
 
 
+def can_fill(signal):
+    """Whether one whole M5 candle fits between the signal and its expiry. Nothing shorter can be judged."""
+    start, size = when(signal["created"]).timestamp(), M5.total_seconds()
+    return -(-start // size) * size + size <= when(signal["expires"]).timestamp()
+
+
 def check(signal, plan, chart, price, undecided, decided, now):
     """The reasons this signal is refused (empty = accepted)."""
     bad, buy = [], signal["action"] == "buy"
@@ -103,6 +110,8 @@ def check(signal, plan, chart, price, undecided, decided, now):
         below = (signal["entry_type"] == "limit") == buy  # where a pending order has to be
         if not (entry < price if below else entry > price):
             bad.append("指値・逆指値の価格が、今の価格に対して逆の側にある")
+        if not can_fill(signal):
+            bad.append("期限までに5分足が1本も収まらない。有効な時間を15分以上にする（方針の期限が近い時は新しい方針を待つ）")
     if plan is None:
         bad.append("使った方針が見つからないか、期限切れか、新しい方針に置き換わっている")
     else:

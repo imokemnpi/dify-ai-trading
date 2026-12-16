@@ -297,8 +297,16 @@ def known(symbol):
     return symbol
 
 
+def with_m5(symbol, deadline, market):
+    """The chart, only when it has M5 candles: signals are decided on them, and missing ones must not decide anything."""
+    chart = market(symbol, deadline)
+    if not chart["bars"].get("M5"):
+        raise PlanError(503, "bars_missing", "M5")
+    return chart
+
+
 def show_market(symbol, market=market, now=None):
-    chart = market(known(symbol), time.monotonic() + TOTAL_SECONDS)
+    chart = with_m5(known(symbol), time.monotonic() + TOTAL_SECONDS, market)
     return {"text": market_text(chart, now or datetime.now(timezone.utc), {**BARS, "M5": 60}), "price": price(chart),
             "captured_at": chart["captured_at"]}
 
@@ -306,14 +314,14 @@ def show_market(symbol, market=market, now=None):
 def take_signal(body, market=market, now=None):
     symbol = known(body.get("symbol"))
     deadline = time.monotonic() + TOTAL_SECONDS
-    chart = market(symbol, deadline)
+    chart = with_m5(symbol, deadline, market)
     now = now or datetime.now(timezone.utc)
     with signals.LOCK, closing(database()) as db, db:
         charts = {symbol: chart}
         for row in db.execute("SELECT DISTINCT symbol FROM signals WHERE result IN ('waiting','entered')").fetchall():
             if row["symbol"] not in charts:
                 try:
-                    charts[row["symbol"]] = market(row["symbol"], deadline)
+                    charts[row["symbol"]] = with_m5(row["symbol"], deadline, market)
                 except PlanError:
                     charts[row["symbol"]] = None
         result = signals.receive(db, body, charts, price(chart), latest(symbol, now)["plans"], now)
@@ -329,7 +337,7 @@ def show_feedback(symbol, market=market):
     note = ""
     if waiting:
         try:
-            chart = market(symbol, time.monotonic() + TOTAL_SECONDS)
+            chart = with_m5(symbol, time.monotonic() + TOTAL_SECONDS, market)
             with signals.LOCK, closing(database()) as db, db:
                 signals.settle(db, symbol, chart)
         except PlanError as error:  # e.g. the market is closed: show what is known

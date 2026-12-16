@@ -157,6 +157,12 @@ ok("target", result(HIT, (1.284, 1.2809))[:2] == ("target", 2.0))
 ok("stop", result(HIT, (1.2871, 1.285))[:2] == ("stop", -1.0))
 ok("both in one candle is the stop", result(HIT, (1.2871, 1.2809))[0] == "stop")
 ok("target in the candle of the entry does not count", result((1.2852, 1.2809))[0] == "entered")
+STOPIN = dict(action="buy", entry_type="stop", entry=1.286, stop=1.284, target=1.29)
+ok("a stop entry can reach its target in the same candle", result((1.2901, 1.285), **STOPIN)[0] == "target")
+ok("but the stop still comes first", result((1.2901, 1.2839), **STOPIN)[0] == "stop")
+for minute, minutes, fits in ((1, 5, False), (1, 9, True), (0, 5, True), (1, 8, False)):
+    at = T + timedelta(minutes=minute)
+    ok(f"one whole candle: {minute}+{minutes}", g.can_fill({"created": at.isoformat(), "expires": (at + timedelta(minutes=minutes)).isoformat()}) == fits)
 ok("expired", result(*[FLAT] * 12, HIT, seen=T + timedelta(minutes=64))[0] == "expired" and result(FLAT, seen=T + timedelta(hours=2))[0] == "expired")
 forming = bars5(FLAT, FLAT, HIT, (1.284, 1.2809)); forming[-1]["is_closed"] = False
 ok("a target in an open candle is not final", g.outcome(sig, forming, T)[0] == "entered")
@@ -177,6 +183,15 @@ def closed_market(x, d): raise s.PlanError(503, "market_data_stale")
 ok("a decided result stays", s.show_feedback("GBPUSD#", market=closed_market)["decided"] == 1)
 send(T + timedelta(minutes=20))
 ok("feedback without new prices", "更新できなかった" in s.show_feedback("GBPUSD#", market=closed_market)["text"])
+def no_m5(x, d):
+    c = chart5(FLAT); return {**c, "bars": {**c["bars"], "M5": []}}
+clean()
+ok("a too short pending signal is refused", "5分足が1本も" in send(T + timedelta(minutes=1), expiresMinutes=5)["text"])
+ok("a market order may be short", "5分足が1本も" not in send(T + timedelta(minutes=1), entryType="market", target=1.265, expiresMinutes=5)["text"])
+clean(); send()
+ok("no M5: nothing is decided", "更新できなかった" in s.show_feedback("GBPUSD#", market=no_m5)["text"]
+   and s.database().execute("select result from signals").fetchone()[0] == "waiting")
+ok("no M5: no new signal", refused("bars_missing", lambda: send(chart=no_m5(0, 0))) and refused("bars_missing", lambda: s.show_market("GBPUSD#", market=no_m5)))
 shown = s.show_market("GBPUSD#", market=lambda x, d: CHART | {"bars": {**CHART["bars"], "M5": CHART["bars"]["H1"]}}, now=NOW)
 ok("market data has M5", "### M5" in shown["text"] and shown["price"] == 1.28)
 ok("unknown symbol", refused("invalid_request", lambda: s.show_market("EURUSD")) and refused("invalid_request", lambda: s.show_feedback("")))
