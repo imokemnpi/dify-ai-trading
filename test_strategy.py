@@ -222,7 +222,7 @@ ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text":
 ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
 for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
 ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
-ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/page", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/page", "/page/public", "/daily", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
 
 # ---- demo orders, with a pretended EA: the same files, no MT4
 import orders as o
@@ -416,4 +416,24 @@ ok("old prices are shown too", data["bars"]["GBPUSD#"]["H1"][-1][0] >= data["bar
 ok("text cannot break out of the data", data["replies"][-1]["text"] == "</script><b>x")
 ok("the totals match the records", len(data["done"]) == s.database().execute("select count(*) from signals where r is not null and status='accepted'").fetchone()[0] > 0)
 ok("nothing half-written stays", [f.name for f in pg.FOLDER.iterdir()] == ["FX-Trade-2026-1214-1218.HTML"])
+
+# ---- the public page and the day's text
+import base64
+out = s.public_page({"file": got["file"], "sha": "abc"}); html = base64.b64decode(out["content"]).decode()
+open_data = js.loads(re.search(r'id="data">(.*?)</script>', html, re.S).group(1))
+ok("the public page leaves Muse's replies out", open_data["replies"] == [] and open_data["public"] and len(open_data["plans"]) == len(data["plans"]) and out["sha"] == "abc" and data["replies"])
+ok("a first page has no old version", "sha" not in s.public_page({"file": got["file"], "sha": ""}))
+for bad in ("../plans.sqlite3", "FX-Trade-2026-1214-1218.HTML/../x", None):
+    try: s.public_page({"file": bad}); ok("only result pages go out", False)
+    except s.PlanError as e: ok("only result pages go out", e.status == 400)
+with s.database() as db:
+    db.execute("delete from signals"); db.execute("delete from orders"); db.execute("delete from plans")
+    for who in ("claude", "codex"): db.execute("insert into plans(id,symbol,trader,created,expires,price,status,problems,plan,instructions) values(?,'GOLD#',?,'2026-12-01T00:00:00+00:00','2026-12-01T06:00:00+00:00',1,'ok','[]','{}','x')", ("D" + who, who))
+    for i, (closed, r, who, result) in enumerate((("2026-12-16T14:59:00+00:00", 2.0, "claude", "target"), ("2026-12-16T15:01:00+00:00", -1.0, "codex", "stop"), ("2026-12-17T15:00:00+00:00", 5.0, "claude", "target"), (None, None, "codex", "entered"))):
+        db.execute("insert into signals(id,created,symbol,action,reason,price,status,problems,result,r,closed,plan_id) values(?,'2026-12-16T03:00:00+00:00','GOLD#','sell','x',1,'accepted','[]',?,?,?,?)", (f"D{i}", result, r, closed, "D" + who))
+t = s.day_text({}, now=datetime(2026, 12, 17, 15, 8, tzinfo=timezone.utc))
+ok("only the day in Japan is counted", t["active"] and "12/17（木）" in t["text"] and "結果：−1.00R　1戦0勝" in t["text"] and "途中" not in t["text"] and "保有中：GOLD 売り" in t["text"])
+ok("the total goes up to that day", "通算：+1.00R　2戦1勝（Claudeの方針 +2.00R、ChatGPTの方針 −1.00R）" in t["text"])
+ok("a day with nothing is quiet", not s.day_text({}, now=datetime(2026, 12, 20, 15, 8, tzinfo=timezone.utc))["active"])
+ok("the running day says so", "途中まで" in s.day_text({}, now=datetime(2026, 12, 17, 5, tzinfo=timezone.utc))["text"])
 print(passed, "passed")

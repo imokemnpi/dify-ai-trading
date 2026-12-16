@@ -1,0 +1,942 @@
+{
+ "app": {
+  "name": "[自動] FX 日次成績（Discord）",
+  "description": "毎日0:08に、成績ページをGitHubに載せ、その日の成績とリンクをDiscordに送る。AIは呼ばず、注文も出さない。",
+  "icon": "📣",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [
+  {
+   "type": "marketplace",
+   "value": {
+    "marketplace_plugin_unique_identifier": "langgenius/discord:0.0.11@c1faacfb6400703b4fa119fabf2d2729bfe64b90f18255ad2ce9ac431193f2cc"
+   }
+  }
+ ],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [
+   {
+    "id": "50c501ae-97a9-5c3c-a427-5eb9ded6d75e",
+    "name": "GITHUB_TOKEN",
+    "value_type": "secret",
+    "value": "",
+    "description": "running-history だけの鍵。Contents は Read and write",
+    "selector": [
+     "env",
+     "GITHUB_TOKEN"
+    ]
+   },
+   {
+    "id": "6f2a2907-9176-53ac-929e-aaa2083bbb2e",
+    "name": "DISCORD_WEBHOOK",
+    "value_type": "secret",
+    "value": "",
+    "description": "送り先のDiscordのWebhook URL",
+    "selector": [
+     "env",
+     "DISCORD_WEBHOOK"
+    ]
+   }
+  ],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "trigger-schedule",
+      "title": "毎日 0:08（日本時間）",
+      "mode": "cron",
+      "frequency": null,
+      "cron_expression": "8 0 * * *",
+      "visual_config": null,
+      "timezone": "Asia/Tokyo"
+     }
+    },
+    {
+     "id": "collect",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "頼む内容（空）",
+      "template": "{}",
+      "variables": []
+     }
+    },
+    {
+     "id": "make",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "成績ページを作り直す",
+      "method": "post",
+      "url": "http://fx-strategy:8090/page",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.output#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "list",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "GitHubにあるページを調べる",
+      "method": "get",
+      "url": "https://api.github.com/repos/imokemnpi/running-history/contents/",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Authorization:Bearer {{#env.GITHUB_TOKEN#}}\nAccept:application/vnd.github+json\nX-GitHub-Api-Version:2022-11-28",
+      "params": "",
+      "body": {
+       "type": "none",
+       "data": []
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": [],
+      "error_strategy": "default-value",
+      "default_value": [
+       {
+        "key": "body",
+        "type": "string",
+        "value": ""
+       },
+       {
+        "key": "status_code",
+        "type": "number",
+        "value": 0
+       },
+       {
+        "key": "headers",
+        "type": "object",
+        "value": "{}"
+       }
+      ]
+     }
+    },
+    {
+     "id": "old",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "前の版を探す",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(status: int, body: str, listed: str) -> dict:\n    if status != 200:\n        raise ValueError(\"成績ページを作れませんでした\")\n    file = json.loads(body)[\"file\"]\n    try:\n        sha = next((f[\"sha\"] for f in json.loads(listed) if f[\"name\"] == file), \"\")\n    except (ValueError, TypeError, KeyError):\n        sha = \"\"\n    return {\"file\": file, \"body\": json.dumps({\"file\": file, \"sha\": sha})}\n",
+      "variables": [
+       {
+        "variable": "status",
+        "value_selector": [
+         "make",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "make",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "listed",
+        "value_selector": [
+         "list",
+         "body"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "file": {
+        "type": "string",
+        "children": null
+       },
+       "body": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "public",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "公開用のページを用意する",
+      "method": "post",
+      "url": "http://fx-strategy:8090/page/public",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#old.body#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "put",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "GitHubにページを載せる",
+      "method": "put",
+      "url": "https://api.github.com/repos/imokemnpi/running-history/contents/{{#old.file#}}",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Authorization:Bearer {{#env.GITHUB_TOKEN#}}\nAccept:application/vnd.github+json\nX-GitHub-Api-Version:2022-11-28",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#public.body#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": [],
+      "error_strategy": "default-value",
+      "default_value": [
+       {
+        "key": "body",
+        "type": "string",
+        "value": ""
+       },
+       {
+        "key": "status_code",
+        "type": "number",
+        "value": 0
+       },
+       {
+        "key": "headers",
+        "type": "object",
+        "value": "{}"
+       }
+      ]
+     }
+    },
+    {
+     "id": "daily",
+     "type": "custom",
+     "position": {
+      "x": 2140,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2140,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "その日の成績をまとめる",
+      "method": "post",
+      "url": "http://fx-strategy:8090/daily",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.output#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "message",
+     "type": "custom",
+     "position": {
+      "x": 2440,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2440,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "文章にリンクを付ける",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(status: int, body: str, put: int, file: str) -> dict:\n    if status != 200:\n        raise ValueError(\"成績の文章を作れませんでした\")\n    data = json.loads(body)\n    link = \"https://imokemnpi.github.io/running-history/\" + file if put in (200, 201) else \"（今日はページを更新できませんでした）\"\n    return {\"text\": data[\"text\"] + \"\\n\" + link, \"send\": data[\"active\"]}\n",
+      "variables": [
+       {
+        "variable": "status",
+        "value_selector": [
+         "daily",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "daily",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "put",
+        "value_selector": [
+         "put",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "file",
+        "value_selector": [
+         "old",
+         "file"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "send": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "any",
+     "type": "custom",
+     "position": {
+      "x": 2740,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2740,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "if-else",
+      "title": "何かあった日だけ送る",
+      "cases": [
+       {
+        "case_id": "true",
+        "id": "true",
+        "logical_operator": "and",
+        "conditions": [
+         {
+          "id": "c",
+          "varType": "number",
+          "variable_selector": [
+           "message",
+           "send"
+          ],
+          "comparison_operator": "=",
+          "value": "1"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "discord",
+     "type": "custom",
+     "position": {
+      "x": 3040,
+      "y": 220
+     },
+     "positionAbsolute": {
+      "x": 3040,
+      "y": 220
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "tool",
+      "title": "Discordに送る",
+      "provider_id": "langgenius/discord/discord",
+      "provider_type": "builtin",
+      "provider_name": "langgenius/discord/discord",
+      "tool_name": "discord_webhook",
+      "tool_label": "Discord Webhook",
+      "tool_description": "",
+      "is_team_authorization": true,
+      "plugin_id": "langgenius/discord",
+      "plugin_unique_identifier": "langgenius/discord:0.0.11@c1faacfb6400703b4fa119fabf2d2729bfe64b90f18255ad2ce9ac431193f2cc",
+      "tool_node_version": "2",
+      "paramSchemas": [],
+      "params": {},
+      "output_schema": null,
+      "tool_parameters": {
+       "content": {
+        "type": "mixed",
+        "value": "{{#message.text#}}"
+       },
+       "username": {
+        "type": "mixed",
+        "value": "FX 日次成績"
+       }
+      },
+      "tool_configurations": {
+       "webhook_url": {
+        "type": "mixed",
+        "value": "{{#env.DISCORD_WEBHOOK#}}"
+       }
+      }
+     }
+    },
+    {
+     "id": "sent",
+     "type": "custom",
+     "position": {
+      "x": 3340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 3340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "送れたか確かめる",
+      "code_language": "python3",
+      "code": "def main(answer: str, text: str) -> dict:\n    if \"successfully\" not in answer:\n        raise ValueError(\"Discordに送れませんでした。環境変数 DISCORD_WEBHOOK を確かめてください\")\n    return {\"text\": text}\n",
+      "variables": [
+       {
+        "variable": "answer",
+        "value_selector": [
+         "discord",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "text",
+        "value_selector": [
+         "message",
+         "text"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 3640,
+      "y": 220
+     },
+     "positionAbsolute": {
+      "x": 3640,
+      "y": 220
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "送った文章",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "sent",
+         "text"
+        ],
+        "value_type": "string"
+       }
+      ]
+     }
+    },
+    {
+     "id": "quiet",
+     "type": "custom",
+     "position": {
+      "x": 3040,
+      "y": 460
+     },
+     "positionAbsolute": {
+      "x": 3040,
+      "y": 460
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "送らずに終わる",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "message",
+         "text"
+        ],
+        "value_type": "string"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-collect",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "collect",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "trigger-schedule",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-make",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "make",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "make-list",
+     "source": "make",
+     "sourceHandle": "source",
+     "target": "list",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "list-old",
+     "source": "list",
+     "sourceHandle": "source",
+     "target": "old",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "old-public",
+     "source": "old",
+     "sourceHandle": "source",
+     "target": "public",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "public-put",
+     "source": "public",
+     "sourceHandle": "source",
+     "target": "put",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "put-daily",
+     "source": "put",
+     "sourceHandle": "source",
+     "target": "daily",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "daily-message",
+     "source": "daily",
+     "sourceHandle": "source",
+     "target": "message",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "message-any",
+     "source": "message",
+     "sourceHandle": "source",
+     "target": "any",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "if-else",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "any-discord",
+     "source": "any",
+     "sourceHandle": "true",
+     "target": "discord",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "if-else",
+      "targetType": "tool",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "any-quiet",
+     "source": "any",
+     "sourceHandle": "false",
+     "target": "quiet",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "if-else",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "discord-sent",
+     "source": "discord",
+     "sourceHandle": "source",
+     "target": "sent",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "tool",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "sent-end",
+     "source": "sent",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}

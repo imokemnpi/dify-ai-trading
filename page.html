@@ -192,6 +192,7 @@ const TABS = {
       Object.entries(r.votes).map(([t, v]) => el("p", {}, who(t), `：${STATE[v.vote]}。${v.reason}`)))) : [empty("経験則はまだありません。")])]],
   replies: ["ぜじの返事", () => D.replies.length ? [...D.replies].reverse().map(r => el("div", {class: "card"}, chip(KIND[r.kind] ?? r.kind), el("span", {class: "meta"}, when(r.at)), el("p", {style: "white-space:pre-wrap"}, r.text))) : [empty("今週はまだありません。")]],
 };
+if (D.public) delete TABS.replies;
 let tab = "trades";
 function list() { choose("tabs", Object.keys(TABS), tab, t => TABS[t][0] + (["plans", "reviews"].includes(t) ? `（${short(symbol)}）` : ""), t => { tab = t; list(); }); $("list").replaceChildren(...TABS[tab][1]().flat()); }
 function bars() {

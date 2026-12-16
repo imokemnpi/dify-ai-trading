@@ -9,7 +9,8 @@ GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}
 POST /review        {"symbol", "trader", "instructions"}; POST /review/summary {"symbol", "instructions"}: the daily look back
 POST /meeting/propose, /meeting/vote {"trader", "instructions"}; POST /meeting/close {}: every 10 decided trades
-POST /page {}: write the result page of this week again
+POST /page {}: write the result page of this week again; /page/public {file, sha}: the same page as GitHub takes it
+POST /daily {}: the day's result as a short text
 GET  /check?symbol=GBPUSD%23       a few lines: how far the price is from the zones
 GET  /feedback?symbol=GBPUSD%23    the signals and what would have become of them
 GET  /notes                        the messages to muse (written only at home, see messages.py)
@@ -17,6 +18,7 @@ POST /replies       {"kind": "report"|"idea"|"trouble", "text": "..."}: what mus
 """
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -496,6 +498,22 @@ def make_page(body, fetch=fetch, now=None):
             + ("" if data["bars"] else "（ローソク足は読めませんでした）"), "file": name}
 
 
+def public_page(body):
+    """The page for GitHub: the file make_page wrote, as GitHub wants it. sha names the version it replaces."""
+    file, sha = body.get("file"), body.get("sha") or ""
+    if not isinstance(file, str) or not re.fullmatch(r"FX-Trade-\d{4}-\d{4}-\d{4}\.HTML", file) or not isinstance(sha, str):
+        raise PlanError(400, "invalid_request", "file")
+    try:
+        return page.public(file, sha)
+    except (OSError, ValueError, IndexError) as error:
+        raise PlanError(500, "page_not_read", type(error).__name__) from None
+
+
+def day_text(body, now=None):
+    with closing(database()) as db:
+        return page.daily(db, now or datetime.now(timezone.utc))
+
+
 def show_feedback(symbol, market=market):
     known(symbol)
     with closing(database()) as db:
@@ -528,7 +546,7 @@ def take_reply(body, now=None):
             raise PlanError(400, "invalid_request", str(error)) from error
 
 
-POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/replies": take_reply, "/page": make_page,
+POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/replies": take_reply, "/page": make_page, "/page/public": public_page, "/daily": day_text,
          "/review": lambda body: review(body), "/review/summary": lambda body: review({**body, "trader": None}),
          **{"/meeting/" + stage: lambda body, stage=stage: meeting(stage, body) for stage in ("propose", "vote", "close")}}
 

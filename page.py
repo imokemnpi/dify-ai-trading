@@ -2,6 +2,7 @@
 
 It only shows what was recorded; no AI is involved. The file is written again every hour and a new one starts on Monday.
 How it looks is in page.html."""
+import base64
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -71,11 +72,54 @@ def collect(db, charts, symbols, now):
     }
 
 
+def render(data):
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    return TEMPLATE.read_text(encoding="utf-8").replace(MARK, text)
+
+
 def write(data, now):
     """The whole page in one step, so nobody opens half a file."""
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     target = FOLDER / name(week(now))
     temp = target.with_suffix(".part")
-    temp.write_text(TEMPLATE.read_text(encoding="utf-8").replace(MARK, text), encoding="utf-8", newline="\n")
+    temp.write_text(render(data), encoding="utf-8", newline="\n")
     temp.replace(target)
     return target.name
+
+
+def public(file, sha):
+    """What GitHub's "create or update a file" call takes. Anyone can read that page, so Muse's free text is left out."""
+    data = json.loads((FOLDER / file).read_text(encoding="utf-8").split('id="data">', 1)[1].split("</script>", 1)[0])
+    content = base64.b64encode(render({**data, "replies": [], "public": True}).encode()).decode()
+    return {"message": f"Update {file}", "branch": "main", "content": content, **({"sha": sha} if sha else {})}
+
+
+SIDES, ENDS = {"buy": "買い", "sell": "売り"}, {"target": "利確", "stop": "損切り", "closed": "途中決済"}
+TRADERS = {"claude": "Claude", "codex": "ChatGPT"}
+signed = lambda v, unit, digits=0: f"{v:+,.{digits}f}{unit}".replace("-", "−")
+
+
+def daily(db, now):
+    """The day that just ended in Japan, as a short text. During the day: today so far."""
+    day = (now.astimezone(JST) - timedelta(hours=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    start, end = (t.astimezone(timezone.utc).isoformat() for t in (day, day + timedelta(days=1)))
+    count = lambda sql: db.execute(sql, (start, end)).fetchone()[0]
+    rows = db.execute("""SELECT s.symbol, s.action, s.result, s.r, s.closed, p.trader, o.money, o.ticket FROM signals s JOIN plans p ON p.id=s.plan_id
+        LEFT JOIN orders o ON o.signal_id=s.id WHERE s.status='accepted' ORDER BY s.closed""").fetchall()
+    name = lambda r: f"{r['symbol'].rstrip('#')} {SIDES[r['action']]}"
+    ended = [r for r in rows if r["r"] is not None and r["closed"] < end]
+    today = [r for r in ended if r["closed"] >= start]
+    total = lambda part: signed(sum(r["r"] for r in part), "R", 2)
+    wins = lambda part: f"{len(part)}戦{sum(r['r'] > 0 for r in part)}勝"
+    money = [r["money"] for r in today if r["money"] is not None]
+    orders_, skips = (count(f"SELECT COUNT(*) FROM signals WHERE created>=? AND created<? AND status='{state}'") for state in ("accepted", "skipped"))
+    plans = count("SELECT COUNT(*) FROM plans WHERE created>=? AND created<?")
+    lines = [f"📊 **{day:%m/%d}（{'月火水木金土日'[day.weekday()]}）のデモ売買**" + ("　途中まで" if now < day + timedelta(days=1) else ""),
+             f"結果：{total(today)}" + (f" / {signed(sum(money), '円')}" if money else "") + f"　{wins(today)}" if today else "結果：決着した売買なし",
+             f"ぜじの注文 {orders_}件・見送り {skips}件"]
+    lines += [f"・{name(r)} {ENDS.get(r['result'], '終了')} {signed(r['r'], 'R', 2)}（{TRADERS[r['trader']]}の方針）" for r in today[:15]]
+    for result, title in (("entered", "保有中"), ("waiting", "約定待ち")):
+        live = [name(r) for r in rows if r["result"] == result]
+        lines += [f"{title}：" + "、".join(live)] if live else []
+    if ended:
+        lines.append(f"通算：{total(ended)}　{wins(ended)}（" + "、".join(f"{TRADERS[t]}の方針 {total([r for r in ended if r['trader'] == t])}" for t in TRADERS) + "）")
+    return {"text": "\n".join(lines)[:1700], "active": int(bool(plans or orders_ or skips or today))}

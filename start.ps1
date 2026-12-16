@@ -1,4 +1,4 @@
-param([string]$Image = 'fx-strategy:11')
+param([string]$Image = 'fx-strategy:12')
 # The plan service for Dify. No port on this PC: only Dify's proxy (fx-strategy-net) reaches it.
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force 'C:/FX-Analyzer-backup/fx-strategy' | Out-Null

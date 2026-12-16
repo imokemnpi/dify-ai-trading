@@ -7,6 +7,7 @@ check.yml: a few lines, so that muse need not read everything each time.
 notes.yml: what muse reads first, the steps from the knowledge and the messages. reply.yml: what muse has to say.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
 import json, sys
+import uuid
 from pathlib import Path
 DATASET = sys.argv[1] if len(sys.argv) > 1 else "00000000-0000-0000-0000-000000000000"
 MUSE = sys.argv[2] if len(sys.argv) > 2 else "00000000-0000-0000-0000-000000000000"
@@ -197,14 +198,16 @@ signal_nodes = [
     call(640, "検査して、デモ口座に注文する", "post", "/signals", 115, "{{#body.json#}}"), *result(940, "受付の結果")]
 
 
-def write(file, name, description, icon, nodes, links):
+def write(file, name, description, icon, nodes, links, secrets=(), dependencies=()):
     kind = {n["id"]: n["data"]["type"] for n in nodes}
-    edges = [{"id": a + "-" + b, "source": a, "sourceHandle": "source", "target": b, "targetHandle": "target", "type": "custom",
+    edges = [{"id": a + "-" + b, "source": a, "sourceHandle": (*how, "source")[0], "target": b, "targetHandle": "target", "type": "custom",
               "zIndex": 0, "data": {"sourceType": kind[a], "targetType": kind[b], "isInIteration": False, "isInLoop": False}}
-             for a, b in links]
+             for a, b, *how in links]
     app = {"app": {"name": name, "description": description, "icon": icon, "icon_background": "#E4F7F1", "icon_type": "emoji",
-                   "mode": "workflow", "use_icon_as_answer_icon": False}, "dependencies": [], "kind": "app", "version": "0.7.0",
-           "workflow": {"conversation_variables": [], "environment_variables": [], "features": {},
+                   "mode": "workflow", "use_icon_as_answer_icon": False}, "dependencies": list(dependencies), "kind": "app", "version": "0.7.0",
+           "workflow": {"conversation_variables": [], "environment_variables": [
+               {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, name + s)), "name": s, "value_type": "secret", "value": "", "description": text, "selector": ["env", s]}
+               for s, text in secrets], "features": {},
                         "graph": {"nodes": nodes, "edges": edges, "viewport": {"x": 0, "y": 0, "zoom": 0.7}}}}
     # JSON is valid YAML, so no YAML library is needed here.
     Path(__file__).with_name(file).write_text(json.dumps(app, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -391,3 +394,77 @@ page_nodes = [
                                                              {"variable": "ok", "value_selector": ["show", "ok"], "value_type": "number"}])]
 write("page.yml", "[自動] FX 成績ページ", "毎時25分に、今週の成績のHTMLを作り直す。AIは呼ばず、注文も出さない。", "📊", page_nodes,
       (("start", "collect"), ("collect", "make"), ("make", "show"), ("show", "end")))
+
+# ---- every day at 0:08: the page to GitHub, then the day's result and the link to Discord
+PAGES = "https://api.github.com/repos/imokemnpi/running-history/contents/"
+KEY = "Authorization:Bearer {{#env.GITHUB_TOKEN#}}\nAccept:application/vnd.github+json\nX-GitHub-Api-Version:2022-11-28"
+
+
+def github(id, x, title, method, url, body=None):
+    """A call to GitHub. When it fails the workflow goes on, so the text still reaches Discord."""
+    made = http(id, 300, title, id)
+    return dict(made, position={"x": x, "y": 300}, positionAbsolute={"x": x, "y": 300}, data={
+        **made["data"], "method": method, "url": url, "headers": KEY, "error_strategy": "default-value",
+        "default_value": [{"key": "body", "type": "string", "value": ""}, {"key": "status_code", "type": "number", "value": 0},
+                          {"key": "headers", "type": "object", "value": "{}"}],
+        "body": {"type": "raw-text", "data": [{"id": "b", "key": "", "type": "text", "value": body}]} if body else {"type": "none", "data": []}})
+
+
+OLD = '''import json
+
+def main(status: int, body: str, listed: str) -> dict:
+    if status != 200:
+        raise ValueError("成績ページを作れませんでした")
+    file = json.loads(body)["file"]
+    try:
+        sha = next((f["sha"] for f in json.loads(listed) if f["name"] == file), "")
+    except (ValueError, TypeError, KeyError):
+        sha = ""
+    return {"file": file, "body": json.dumps({"file": file, "sha": sha})}
+'''
+MESSAGE = '''import json
+
+def main(status: int, body: str, put: int, file: str) -> dict:
+    if status != 200:
+        raise ValueError("成績の文章を作れませんでした")
+    data = json.loads(body)
+    link = "https://imokemnpi.github.io/running-history/" + file if put in (200, 201) else "（今日はページを更新できませんでした）"
+    return {"text": data["text"] + "\\n" + link, "send": data["active"]}
+'''
+SENT = '''def main(answer: str, text: str) -> dict:
+    if "successfully" not in answer:
+        raise ValueError("Discordに送れませんでした。環境変数 DISCORD_WEBHOOK を確かめてください")
+    return {"text": text}
+'''
+DISCORD = "langgenius/discord:0.0.11@c1faacfb6400703b4fa119fabf2d2729bfe64b90f18255ad2ce9ac431193f2cc"
+code = lambda id, x, title, source, variables, outputs: node(id, x, 300, type="code", title=title, code_language="python3", code=source,
+    variables=[{"variable": v, "value_selector": s, "value_type": t} for v, s, t in variables], outputs={k: {"type": t, "children": None} for k, t in outputs})
+daily_nodes = [
+    node("start", 40, 300, type="trigger-schedule", title="毎日 0:08（日本時間）", mode="cron", frequency=None,
+         cron_expression="8 0 * * *", visual_config=None, timezone="Asia/Tokyo"),
+    node("collect", 340, 300, type="template-transform", title="頼む内容（空）", template="{}", variables=[]),
+    dict(post("output", 640, 300, "成績ページを作り直す", "/page"), id="make"),
+    github("list", 940, "GitHubにあるページを調べる", "get", PAGES),
+    code("old", 1240, "前の版を探す", OLD, [("status", ["make", "status_code"], "number"), ("body", ["make", "body"], "string"),
+                                       ("listed", ["list", "body"], "string")], [("file", "string"), ("body", "string")]),
+    node("public", 1540, 300, **{**http("x", 0, "公開用のページを用意する", "x")["data"], "url": "http://fx-strategy:8090/page/public",
+         "body": {"type": "raw-text", "data": [{"id": "b", "key": "", "type": "text", "value": "{{#old.body#}}"}]}}),
+    github("put", 1840, "GitHubにページを載せる", "put", PAGES + "{{#old.file#}}", "{{#public.body#}}"),
+    dict(post("output", 2140, 300, "その日の成績をまとめる", "/daily"), id="daily"),
+    code("message", 2440, "文章にリンクを付ける", MESSAGE, [("status", ["daily", "status_code"], "number"), ("body", ["daily", "body"], "string"),
+         ("put", ["put", "status_code"], "number"), ("file", ["old", "file"], "string")], [("text", "string"), ("send", "number")]),
+    node("any", 2740, 300, type="if-else", title="何かあった日だけ送る", cases=[{"case_id": "true", "id": "true", "logical_operator": "and", "conditions": [
+        {"id": "c", "varType": "number", "variable_selector": ["message", "send"], "comparison_operator": "=", "value": "1"}]}]),
+    node("discord", 3040, 220, type="tool", title="Discordに送る", provider_id="langgenius/discord/discord", provider_type="builtin",
+         provider_name="langgenius/discord/discord", tool_name="discord_webhook", tool_label="Discord Webhook", tool_description="", is_team_authorization=True,
+         plugin_id="langgenius/discord", plugin_unique_identifier=DISCORD, tool_node_version="2", paramSchemas=[], params={}, output_schema=None,
+         tool_parameters={"content": {"type": "mixed", "value": "{{#message.text#}}"}, "username": {"type": "mixed", "value": "FX 日次成績"}},
+         tool_configurations={"webhook_url": {"type": "mixed", "value": "{{#env.DISCORD_WEBHOOK#}}"}}),
+    dict(code("sent", 3340, "送れたか確かめる", SENT, [("answer", ["discord", "text"], "string"), ("text", ["message", "text"], "string")], [("text", "string")])),
+    node("end", 3640, 220, type="end", title="送った文章", outputs=[{"variable": "text", "value_selector": ["sent", "text"], "value_type": "string"}]),
+    node("quiet", 3040, 460, type="end", title="送らずに終わる", outputs=[{"variable": "text", "value_selector": ["message", "text"], "value_type": "string"}])]
+write("daily.yml", "[自動] FX 日次成績（Discord）", "毎日0:08に、成績ページをGitHubに載せ、その日の成績とリンクをDiscordに送る。AIは呼ばず、注文も出さない。", "📣", daily_nodes,
+      (("start", "collect"), ("collect", "make"), ("make", "list"), ("list", "old"), ("old", "public"), ("public", "put"), ("put", "daily"), ("daily", "message"),
+       ("message", "any"), ("any", "discord", "true"), ("any", "quiet", "false"), ("discord", "sent"), ("sent", "end")),
+      secrets=(("GITHUB_TOKEN", "running-history だけの鍵。Contents は Read and write"), ("DISCORD_WEBHOOK", "送り先のDiscordのWebhook URL")),
+      dependencies=[{"type": "marketplace", "value": {"marketplace_plugin_unique_identifier": DISCORD}}])
