@@ -31,6 +31,10 @@ LINE_FRAMES = {14772545: "H1", 13458026: "H4", 128: "D1", 8421376: "W1"}
 TOTAL_SECONDS = 110  # for one whole request: Dify's proxy gives up after 120
 SHARE_SECONDS = 60  # both AIs get the same market snapshot
 MAX_BODY = 200_000
+# Everything in Codex that could read a file, run a command or reach another service. The logins are in this container.
+CODEX_OFF = ("shell_tool", "unified_exec", "view_image", "code_mode_host", "apps", "plugins", "remote_plugin", "hooks",
+             "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "multi_agent",
+             "goals", "tool_suggest", "skill_search", "skill_mcp_dependency_install", "sleep_tool")
 MAX_HOURS = 24
 LOCKS = {name: Lock() for name in TRADERS}
 COLLECT_LOCK = Lock()
@@ -137,6 +141,12 @@ def line_age(chart, now):
     return None if not at else round((now - datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds() / 3600)
 
 
+def used_tools(events):
+    """What Codex did besides thinking and answering, from its --json event lines."""
+    items = [json.loads(line).get("item") or {} for line in events.splitlines() if line.startswith("{")]
+    return sorted({i["type"] for i in items if i.get("type") not in (None, "agent_message", "reasoning", "error")})
+
+
 def ask(trader, prompt, deadline):
     """One call without any tool. The logins are the ones the old system uses, so there is no API fee."""
     with tempfile.TemporaryDirectory() as folder:
@@ -150,7 +160,8 @@ def ask(trader, prompt, deadline):
         else:
             Path(folder, "schema.json").write_text(json.dumps(SCHEMA))
             command = ["codex", "-a", "never", "exec", "--sandbox", "read-only", "--skip-git-repo-check",
-                       "--ignore-user-config", "--ephemeral", "--output-last-message", folder + "/answer.json",
+                       "--ignore-user-config", "--ephemeral", "--json", "--strict-config", "-c", 'web_search="disabled"',
+                       *[part for name in CODEX_OFF for part in ("--disable", name)], "--output-last-message", folder + "/answer.json",
                        "--output-schema", folder + "/schema.json", "-"]
         try:
             done = subprocess.run(command, input=prompt, cwd=folder, env=env, capture_output=True, text=True,
@@ -161,6 +172,9 @@ def ask(trader, prompt, deadline):
             if done.returncode:
                 raise ValueError
             if trader == "codex":
+                if used_tools(done.stdout):  # never expected: the answer is thrown away
+                    print("codex used tools:", used_tools(done.stdout), flush=True)
+                    raise ValueError
                 return json.loads(Path(folder, "answer.json").read_text(encoding="utf-8"))
             answer = json.loads(done.stdout)
             if answer.get("is_error"):
@@ -198,6 +212,9 @@ def check(plan, now_price):
     limit, above = plan["invalidation"]["price"], plan["invalidation"]["when"] == "above"
     if (now_price > limit) if above else (now_price < limit):
         bad.append("やめる条件が今すでに成立している")
+    for z in zones:
+        if (z["low"] >= limit) if above else (z["high"] <= limit):
+            bad.append(f"{z['side']} の価格帯が、やめる条件より先にある")
     return bad
 
 
@@ -258,7 +275,8 @@ def make(body, ask=ask, market=market, now=None):
 
 
 def latest(symbol, now=None):
-    """Each AI's newest usable plan that has not expired."""
+    """Each AI's newest usable plan, if it has not expired. A newer plan replaces the older one for good: when it expires,
+    the older one does not come back, even with time left, because the AI has changed its view since."""
     now = (now or datetime.now(timezone.utc)).isoformat()
     with closing(database()) as db:
         rows = db.execute("""SELECT * FROM plans p WHERE symbol=? AND status='ok' AND expires>? AND created=(SELECT max(created)

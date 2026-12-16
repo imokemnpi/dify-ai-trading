@@ -33,6 +33,12 @@ ok("stand aside with zone", s.check(changed(stance="stand_aside"), 1.28))
 ok("stand aside", s.check(changed(stance="stand_aside", zones=[]), 1.28) == [])
 ok("no zone", s.check(changed(zones=[]), 1.28))
 ok("buy plan", s.check(changed(stance="buy_only", zone={"side": "buy", "low": 1.276, "high": 1.277, "stop": 1.275, "target": 1.282}), 1.28) == [])
+ok("zone beyond the invalidation", s.check(changed(invalidation={"price": 1.282, "when": "above", "reason": ""}), 1.28))
+ok("zone partly beyond it is fine", s.check(changed(invalidation={"price": 1.285, "when": "above", "reason": ""}), 1.28) == [])
+ok("buy zone beyond the invalidation", s.check(changed(stance="buy_only", zone={"side": "buy", "low": 1.274, "high": 1.275, "stop": 1.273, "target": 1.282},
+   invalidation={"price": 1.277, "when": "below", "reason": ""}), 1.28))
+ok("no tool used", s.used_tools('{"type":"turn.started"}\n{"type":"item.completed","item":{"type":"agent_message","text":"x"}}\nnoise') == [])
+ok("tool use is seen", s.used_tools('{"type":"item.started","item":{"type":"command_execution"}}') == ["command_execution"])
 text = s.market_text(CHART, NOW)
 ok("line age and frame", "約48時間前" in text and "D1 水平線 1.3" in text)
 ok("arrows left out", text.count("\n- ") == 1)
@@ -44,6 +50,9 @@ ok("instructions come from the request", seen[0].startswith("指示指示") and 
 ok("readable", "売りだけ" in row["text"] and "1.284〜1.286" in row["text"] and "48時間前" in row["text"])
 ok("latest", len(s.latest("GBPUSD#", NOW + timedelta(hours=1))["plans"]) == 1)
 ok("expired plans are not served", s.latest("GBPUSD#", NOW + timedelta(hours=13))["plans"] == [])
+run(changed(validHours=1), NOW + timedelta(minutes=1))
+ok("an older plan does not come back", s.latest("GBPUSD#", NOW + timedelta(hours=2))["plans"] == [])
+with s.database() as db: db.execute("delete from plans where id!=?", (row["id"],))
 def refused(code, f):
     try: f()
     except s.PlanError as e: return e.code == code
@@ -56,7 +65,8 @@ ok("lock released after errors", not s.LOCKS["claude"].locked())
 ok("exactly 1.5 is accepted", s.check(changed(stance="buy_only", zone={"side": "buy", "low": 1.279, "high": 1.280, "stop": 1.278, "target": 1.283},
    invalidation={"price": 1.27, "when": "below", "reason": ""}), 1.28) == [])
 for when in ("above", "below"):
-    ok("price on the limit has not crossed it: " + when, s.check(changed(invalidation={"price": 1.28, "when": when, "reason": ""}), 1.28) == [])
+    ok("price on the limit has not crossed it: " + when, s.check(changed(invalidation={"price": 1.28, "when": when, "reason": ""},
+       zone={"low": 1.277, "high": 1.279, "stop": 1.281, "target": 1.27} if when == "above" else None), 1.28) == [])
 ok("below is checked too", s.check(changed(invalidation={"price": 1.29, "when": "below", "reason": ""}), 1.28))
 calls, fresh = [], ["ready"]
 def fetch(path, post=False, seconds=30):

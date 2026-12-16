@@ -1,4 +1,4 @@
-param([string]$Image = 'fx-strategy:2')
+param([string]$Image = 'fx-strategy:3')
 # The plan service for Dify. No port on this PC: only Dify's proxy (fx-strategy-net) reaches it.
 $ErrorActionPreference = 'Stop'
 docker run -d --name fx-strategy --init --restart unless-stopped --network fx-strategy-net `
