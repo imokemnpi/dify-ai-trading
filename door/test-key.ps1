@@ -41,6 +41,7 @@ foreach ($app in $apps) {
     $mine = $app.name.StartsWith('[muse]')
     Show-Result "Difyの判定：$($app.name)" ($app.run -eq $mine -and -not $app.change) ("実行 {0}、変更・削除 {1}" -f $(if ($app.run) { 'できる' } else { 'できない' }), $(if ($app.change) { 'できる' } else { 'できない' }))
 }
+if ($script:bad) { Write-Host ''; Write-Host '鍵の範囲が違うので、ここで止めます。ワークフローは動かしていません。'; exit 1 }
 foreach ($app in $others) {
     $r = Invoke-Op 'dify_write' 'run.console_app.workflow' @{ app_id = $app.id; inputs = @{ symbol = 'none' } }
     Show-Result "許可していないものは動かせない：$($app.name)" ($r.Error -and $r.Text -match '403|forbidden|scope|denied') $r.Text
