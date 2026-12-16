@@ -222,7 +222,7 @@ ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text":
 ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
 for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
 ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
-ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/review", "/review/summary"})
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
 
 # ---- demo orders, with a pretended EA: the same files, no MT4
 import orders as o
@@ -330,4 +330,45 @@ s.make({"symbol": "GBPUSD#", "trader": "claude", "instructions": "x" * 600}, ask
 ok("the next plan reads it", "前回の振り返り" in seen[0] and "1. 一" in seen[0])
 s.make({"symbol": "GBPUSD#", "trader": "claude", "instructions": "x" * 600}, ask=lambda t, p, d: seen.append(p) or PLAN, market=lambda x, d: CHART, now=T + timedelta(days=9))
 ok("an old one is not used", "前回の振り返り" not in seen[1])
+
+# ---- the meeting about rules of thumb
+import meetings as mt
+clean(); M = T + timedelta(days=1); asked.clear()
+def trade(i, r, at):
+    with s.database() as db:
+        db.execute("insert into signals values(?,?,'GBPUSD#','sell','limit',1.285,1.287,1.281,?,?,'戻り売り',1.28,'accepted','[]',?,?,?)",
+                   (f"m{i}", at.isoformat(), at.isoformat(), plan["id"], "target" if r > 0 else "stop", r, at.isoformat()))
+votes = {"claude": ["adopt", "adopt", "reject"], "codex": ["adopt", "hold", "reject"]}
+def member(trader, prompt, deadline, schema=None):
+    asked.append((trader, prompt))
+    if schema is mt.PROPOSE: return {"opinion": "意見 " + trader, "rules": [{"text": "規則 " + trader + str(i), "evidence": "3件"} for i in range(2 if trader == "claude" else 1)]}
+    return {"answer": "反論 " + trader, "votes": [{"no": i, "vote": v, "reason": "r"} for i, v in enumerate(votes[trader], 1)]}
+meet = lambda stage, trader=None, at=M: s.meeting(stage, {"symbol": "GBPUSD#", "trader": trader, "instructions": H}, ask=member, now=at)
+for i in range(9): trade(i, 2.0 if i % 3 else -1.0, T + timedelta(hours=2, minutes=i))
+ok("nine trades: no meeting, no AI", all("9/10" in meet(x, "claude")["text"] for x in ("propose", "vote", "close")) and not asked)
+trade(9, 2.0, T + timedelta(hours=3))
+ok("a vote needs both proposals", (meet("propose", "claude"), refused("not_everyone_spoke", lambda: meet("vote", "claude")))[1])
+ok("the first round does not show the other one", "意見 claude" not in (meet("propose", "codex"), asked[-1][1])[1] and "10件、勝ち 7件、合計 +11.00R" in asked[-1][1])
+meet("vote", "claude")
+ok("the second round shows both", "意見 codex" in asked[-1][1] and "3. [ChatGPTの新しい案] 規則 codex0" in asked[-1][1])
+ok("nothing is decided on one vote", refused("not_everyone_spoke", lambda: meet("close")) and not mt.living(s.database(), "GBPUSD#"))
+trade(10, -1.0, M + timedelta(seconds=30))  # decided while they talk
+meet("vote", "codex")
+with s.database() as db: mt.say(db, "GBPUSD#", "propose", "codex", {"opinion": "別", "rules": [{"text": "別の案", "evidence": "0件"}]}, M + timedelta(seconds=40))
+ok("a proposal made again makes the votes void", refused("not_everyone_spoke", lambda: meet("close")))
+with s.database() as db: db.execute("delete from talks where body like '%別の案%'")
+got = meet("close", at=M + timedelta(minutes=3))["text"]
+state_of = lambda: [tuple(r) for r in s.database().execute("select text, state from rules order by id")]
+ok("only what both adopt is adopted", state_of() == [("規則 claude0", "adopt"), ("規則 claude1", "hold"), ("規則 codex0", "reject")] and "採用" in got)
+ok("the next meeting starts from zero, with the late trade", "1/10" in meet("propose", "claude", M + timedelta(hours=1))["text"])
+ok("feedback and review see the rule", "1. 規則 claude0" in s.show_feedback("GBPUSD#", market=closed_market)["text"])
+seen.clear(); s.make({"symbol": "GBPUSD#", "trader": "claude", "instructions": "x" * 600}, ask=lambda t, p, d: seen.append(p) or PLAN, market=lambda x, d: CHART, now=M + timedelta(hours=2))
+ok("the next plan gets the rule, not the held one", "規則 claude0" in seen[0] and "規則 claude1" not in seen[0])
+for i in range(11, 20): trade(i, -1.0, M + timedelta(hours=3, minutes=i))
+M2 = M + timedelta(days=1); votes.update(claude=["hold", "adopt", "reject", "reject", "reject"], codex=["reject", "adopt"])
+for x in ("propose", "vote"):
+    for who in ("claude", "codex"): meet(x, who, M2)
+ok("rejected ones are shown as rejected", "- 規則 codex0" in asked[-1][1])
+meet("close", at=M2)
+ok("a rule can fall, a held one can rise, a missing vote holds", state_of()[:2] == [("規則 claude0", "hold"), ("規則 claude1", "adopt")] and {x[1] for x in state_of()[3:]} == {"hold"})
 print(passed, "passed")

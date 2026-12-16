@@ -1,0 +1,814 @@
+{
+ "app": {
+  "name": "[claude・chatgpt] FX 経験則の会議（自動・GBPUSD）",
+  "description": "決着した売買が10件溜まるごとに、2人が反論し合って投票し、経験則を決める。2人とも採用としたものだけが次の方針づくりに渡る。",
+  "icon": "🗳️",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "trigger-schedule",
+      "title": "火〜土 6:45（日本時間）",
+      "mode": "cron",
+      "frequency": null,
+      "cron_expression": "45 6 * * 2-6",
+      "visual_config": null,
+      "timezone": "Asia/Tokyo"
+     }
+    },
+    {
+     "id": "symbol",
+     "type": "custom",
+     "position": {
+      "x": 190,
+      "y": 480
+     },
+     "positionAbsolute": {
+      "x": 190,
+      "y": 480
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "銘柄",
+      "template": "GBPUSD#",
+      "variables": []
+     }
+    },
+    {
+     "id": "query",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "探す言葉",
+      "template": "経験則 会議 意見 反論 投票 採用 保留 却下",
+      "variables": []
+     }
+    },
+    {
+     "id": "read",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "knowledge-retrieval",
+      "title": "ナレッジから会議の指示を読む",
+      "query_variable_selector": [
+       "query",
+       "output"
+      ],
+      "query_attachment_selector": [],
+      "dataset_ids": [
+       "a9610ff4-4591-44e8-9f51-5188643d8c0a"
+      ],
+      "retrieval_mode": "multiple",
+      "multiple_retrieval_config": {
+       "top_k": 10,
+       "score_threshold": null,
+       "reranking_enable": false
+      }
+     }
+    },
+    {
+     "id": "collect",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "指示がそろったか確かめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(found: list, symbol: str) -> dict:\n    whole = {p for p in (item.get(\"content\", \"\").strip() for item in found) if p.startswith(\"【経験則の会議の指示】\") and p.endswith(\"【経験則の会議の指示 ここまで】\")}\n    if len(whole) != 1:\n        raise ValueError(\"ナレッジの「FX 経験則の会議の指示」が丸ごと届いていません\")\n    text = whole.pop()\n    body = lambda **more: json.dumps({\"symbol\": symbol, \"instructions\": text, **more}, ensure_ascii=False)\n    return {\"claude\": body(trader=\"claude\"), \"codex\": body(trader=\"codex\"), \"claude2\": body(trader=\"claude\"), \"codex2\": body(trader=\"codex\"), \"close\": body()}\n",
+      "variables": [
+       {
+        "variable": "found",
+        "value_selector": [
+         "read",
+         "result"
+        ],
+        "value_type": "array[object]"
+       },
+       {
+        "variable": "symbol",
+        "value_selector": [
+         "symbol",
+         "output"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "claude": {
+        "type": "string",
+        "children": null
+       },
+       "codex": {
+        "type": "string",
+        "children": null
+       },
+       "claude2": {
+        "type": "string",
+        "children": null
+       },
+       "codex2": {
+        "type": "string",
+        "children": null
+       },
+       "close": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "claude",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "1回目：Claude の意見と案",
+      "method": "post",
+      "url": "http://fx-strategy:8090/meeting/propose",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "1回目：ChatGPT の意見と案",
+      "method": "post",
+      "url": "http://fx-strategy:8090/meeting/propose",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "claude2",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "2回目：Claude の反論と投票",
+      "method": "post",
+      "url": "http://fx-strategy:8090/meeting/vote",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex2",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "2回目：ChatGPT の反論と投票",
+      "method": "post",
+      "url": "http://fx-strategy:8090/meeting/vote",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "close",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "票を数えて経験則を決める",
+      "method": "post",
+      "url": "http://fx-strategy:8090/meeting/close",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.close#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "show",
+     "type": "custom",
+     "position": {
+      "x": 2140,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2140,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "読みやすく並べる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(close: str, claude: str, codex: str, claude2: str, codex2: str, status: int) -> dict:\n    read = []\n    for body in (close, claude, codex, claude2, codex2):\n        try:\n            read.append(json.loads(body))\n        except ValueError:\n            read.append({})\n    if status == 200 and not read[0].get(\"held\"):\n        return {\"text\": read[0].get(\"text\", \"\"), \"ok\": 1}\n    out = [d.get(\"text\") or \"## うまくいかなかった所\\n\" + str(d.get(\"error\", \"\")) + \"　\" + str(d.get(\"detail\", \"\")) for d in read]\n    return {\"text\": \"\\n\\n---\\n\\n\".join(out), \"ok\": 1 if status == 200 else 0}\n",
+      "variables": [
+       {
+        "variable": "claude",
+        "value_selector": [
+         "claude",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "codex",
+        "value_selector": [
+         "codex",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "claude2",
+        "value_selector": [
+         "claude2",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "codex2",
+        "value_selector": [
+         "codex2",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "close",
+        "value_selector": [
+         "close",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "status",
+        "value_selector": [
+         "close",
+         "status_code"
+        ],
+        "value_type": "number"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "ok": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 2440,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2440,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "会議の結果",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "show",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "ok",
+        "value_selector": [
+         "show",
+         "ok"
+        ],
+        "value_type": "number"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-symbol",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "symbol",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "trigger-schedule",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "symbol-query",
+     "source": "symbol",
+     "sourceHandle": "source",
+     "target": "query",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "query-read",
+     "source": "query",
+     "sourceHandle": "source",
+     "target": "read",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "knowledge-retrieval",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "read-collect",
+     "source": "read",
+     "sourceHandle": "source",
+     "target": "collect",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "knowledge-retrieval",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-claude",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "claude",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-codex",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "codex",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude-claude2",
+     "source": "claude",
+     "sourceHandle": "source",
+     "target": "claude2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex-claude2",
+     "source": "codex",
+     "sourceHandle": "source",
+     "target": "claude2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude-codex2",
+     "source": "claude",
+     "sourceHandle": "source",
+     "target": "codex2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex-codex2",
+     "source": "codex",
+     "sourceHandle": "source",
+     "target": "codex2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude2-close",
+     "source": "claude2",
+     "sourceHandle": "source",
+     "target": "close",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex2-close",
+     "source": "codex2",
+     "sourceHandle": "source",
+     "target": "close",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "close-show",
+     "source": "close",
+     "sourceHandle": "source",
+     "target": "show",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "show-end",
+     "source": "show",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}

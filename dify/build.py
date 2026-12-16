@@ -1,8 +1,8 @@
-"""Write the Dify workflows. python -X utf8 build.py <id of FX 指示書> <id of ぜじへの指示> <id of FX 振り返りの指示>
+"""Write the Dify workflows. python -X utf8 build.py <id of FX 指示書> <id of ぜじへの指示> <id of FX 振り返りの指示> <id of FX 経験則の会議の指示>
 make-plan.yml "[claude・chatgpt] FX 方針づくり": both AIs make a new plan. show-plan.yml "[muse] FX 最新の方針": the saved plans, no AI is called.
 auto-plan.yml: the same as make-plan.yml, but Dify starts it by the clock, for one symbol.
 market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is checked, and sent to the demo account when that is on.
-review.yml: Dify starts the daily look back by the clock.
+review.yml: Dify starts the daily look back by the clock. meeting.yml: the same for the meeting about rules of thumb.
 check.yml: a few lines, so that muse need not read everything each time.
 notes.yml: what muse reads first, the steps from the knowledge and the messages. reply.yml: what muse has to say.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
@@ -11,6 +11,7 @@ from pathlib import Path
 DATASET = sys.argv[1] if len(sys.argv) > 1 else "00000000-0000-0000-0000-000000000000"
 MUSE = sys.argv[2] if len(sys.argv) > 2 else "00000000-0000-0000-0000-000000000000"
 REVIEW = sys.argv[3] if len(sys.argv) > 3 else "00000000-0000-0000-0000-000000000000"
+MEETING = sys.argv[4] if len(sys.argv) > 4 else "00000000-0000-0000-0000-000000000000"
 COLLECT = '''import json
 
 def main(found: list, symbol: str) -> dict:
@@ -289,3 +290,44 @@ review_nodes = [
 write("review.yml", "[claude・chatgpt] FX 振り返り（自動・GBPUSD）", "火〜土の6:30に、2人が前の日の記録を別々に振り返り、1つにまとめる。まとめは次の方針づくりに渡る。", "🪞", review_nodes,
       (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
        ("claude", "summary"), ("codex", "summary"), ("summary", "show"), ("show", "end")))
+
+MEET = LOOK.replace("振り返りの指示", "経験則の会議の指示").replace('"summary": body()}', '"claude2": body(trader="claude"), "codex2": body(trader="codex"), "close": body()}')
+MET = '''import json
+
+def main(close: str, claude: str, codex: str, claude2: str, codex2: str, status: int) -> dict:
+    read = []
+    for body in (close, claude, codex, claude2, codex2):
+        try:
+            read.append(json.loads(body))
+        except ValueError:
+            read.append({})
+    if status == 200 and not read[0].get("held"):
+        return {"text": read[0].get("text", ""), "ok": 1}
+    out = [d.get("text") or "## うまくいかなかった所\\n" + str(d.get("error", "")) + "　" + str(d.get("detail", "")) for d in read]
+    return {"text": "\\n\\n---\\n\\n".join(out), "ok": 1 if status == 200 else 0}
+'''
+steps = ("claude", "codex", "claude2", "codex2", "close")
+meeting_nodes = [
+    # 15 minutes after the review, so that the newest summary is there, and before the plans of 7:15. Saturday sees Friday's trades.
+    node("start", 40, 300, type="trigger-schedule", title="火〜土 6:45（日本時間）", mode="cron", frequency=None,
+         cron_expression="45 6 * * 2-6", visual_config=None, timezone="Asia/Tokyo"),
+    next(n for n in auto_nodes if n["id"] == "symbol"),
+    node("query", 340, 300, type="template-transform", title="探す言葉", template="経験則 会議 意見 反論 投票 採用 保留 却下", variables=[]),
+    dict(read, data={**read["data"], "title": "ナレッジから会議の指示を読む", "dataset_ids": [MEETING]}),
+    node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=MEET,
+         variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
+                    {"variable": "symbol", "value_selector": ["symbol", "output"], "value_type": "string"}],
+         outputs={k: {"type": "string", "children": None} for k in steps}),
+    post("claude", 1240, 180, "1回目：Claude の意見と案", "/meeting/propose"), post("codex", 1240, 420, "1回目：ChatGPT の意見と案", "/meeting/propose"),
+    post("claude2", 1540, 180, "2回目：Claude の反論と投票", "/meeting/vote"), post("codex2", 1540, 420, "2回目：ChatGPT の反論と投票", "/meeting/vote"),
+    post("close", 1840, 300, "票を数えて経験則を決める", "/meeting/close"),
+    node("show", 2140, 300, type="code", title="読みやすく並べる", code_language="python3", code=MET,
+         variables=[{"variable": k, "value_selector": [k, "body"], "value_type": "string"} for k in steps]
+         + [{"variable": "status", "value_selector": ["close", "status_code"], "value_type": "number"}],
+         outputs={"text": {"type": "string", "children": None}, "ok": {"type": "number", "children": None}}),
+    node("end", 2440, 300, type="end", title="会議の結果", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
+                                                              for v, t in (("text", "string"), ("ok", "number"))])]
+write("meeting.yml", "[claude・chatgpt] FX 経験則の会議（自動・GBPUSD）", "決着した売買が10件溜まるごとに、2人が反論し合って投票し、経験則を決める。2人とも採用としたものだけが次の方針づくりに渡る。", "🗳️", meeting_nodes,
+      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
+       ("claude", "claude2"), ("codex", "claude2"), ("claude", "codex2"), ("codex", "codex2"), ("claude2", "close"), ("codex2", "close"),
+       ("close", "show"), ("show", "end")))
