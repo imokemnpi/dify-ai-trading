@@ -1,7 +1,7 @@
 {
  "app": {
-  "name": "[claude・chatgpt] FX 方針づくり（自動・GBPUSD）",
-  "description": "平日の7:15と15:15に、ClaudeとChatGPTがGBPUSDの方針を1つずつ作る。注文は出さない。",
+  "name": "[claude・chatgpt] FX 方針づくり（自動・3銘柄）",
+  "description": "7:15から6時間ごとに、ClaudeとChatGPTが3銘柄の方針を1つずつ作り、向きをMT4に表示する。注文は出さない。",
   "icon": "⏰",
   "icon_background": "#E4F7F1",
   "icon_type": "emoji",
@@ -36,10 +36,10 @@
       "desc": "",
       "selected": false,
       "type": "trigger-schedule",
-      "title": "平日 7:15 と 15:15（日本時間）",
+      "title": "7:15 から6時間ごと（日本時間）",
       "mode": "cron",
       "frequency": null,
-      "cron_expression": "15 7,15 * * 1-5",
+      "cron_expression": "15 1,7,13,19 * * 1-6",
       "visual_config": null,
       "timezone": "Asia/Tokyo"
      }
@@ -63,8 +63,8 @@
       "desc": "",
       "selected": false,
       "type": "template-transform",
-      "title": "銘柄",
-      "template": "GBPUSD#",
+      "title": "銘柄（3つ）",
+      "template": "GBPUSD#,USDJPY#,GOLD#",
       "variables": []
      }
     },
@@ -129,7 +129,75 @@
      }
     },
     {
-     "id": "claude",
+     "id": "collect",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "指示書がそろったか確かめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(found: list, symbol: str) -> dict:\n    pieces = {item.get(\"content\", \"\").strip() for item in found}\n    texts = []\n    # Each document must arrive whole, as one chunk: never ask an AI with a part of the instructions.\n    for first, last in ((\"【指示書1：方針の作り方】\", \"【指示書1 ここまで】\"), (\"【指示書2：手法】\", \"【指示書2 ここまで】\")):\n        whole = [p for p in pieces if p.startswith(first) and p.endswith(last)]\n        if len(whole) != 1:\n            raise ValueError(\"ナレッジの指示書が丸ごと届いていません：\" + first)\n        texts.append(whole[0])\n    text = \"\\n\\n\".join(texts)\n    body = lambda trader, one: json.dumps({\"symbol\": one, \"trader\": trader, \"instructions\": text}, ensure_ascii=False)\n    names = [s.strip() for s in symbol.split(\",\")]\n    if len(names) != 3:\n        raise ValueError(\"銘柄は3つ書いてください\")\n    return {a + str(i): body(a, s) for i, s in enumerate(names, 1) for a in (\"claude\", \"codex\")}\n",
+      "variables": [
+       {
+        "variable": "found",
+        "value_selector": [
+         "read",
+         "result"
+        ],
+        "value_type": "array[object]"
+       },
+       {
+        "variable": "symbol",
+        "value_selector": [
+         "symbol",
+         "output"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "claude1": {
+        "type": "string",
+        "children": null
+       },
+       "codex1": {
+        "type": "string",
+        "children": null
+       },
+       "claude2": {
+        "type": "string",
+        "children": null
+       },
+       "codex2": {
+        "type": "string",
+        "children": null
+       },
+       "claude3": {
+        "type": "string",
+        "children": null
+       },
+       "codex3": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "claude1",
      "type": "custom",
      "position": {
       "x": 1240,
@@ -147,7 +215,7 @@
       "desc": "",
       "selected": false,
       "type": "http-request",
-      "title": "Claude に方針を頼む",
+      "title": "Claude：1つ目の銘柄",
       "method": "post",
       "url": "http://fx-strategy:8090/plan",
       "authorization": {
@@ -163,7 +231,7 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.claude#}}"
+         "value": "{{#collect.claude1#}}"
         }
        ]
       },
@@ -184,7 +252,7 @@
      }
     },
     {
-     "id": "codex",
+     "id": "codex1",
      "type": "custom",
      "position": {
       "x": 1240,
@@ -202,7 +270,7 @@
       "desc": "",
       "selected": false,
       "type": "http-request",
-      "title": "ChatGPT（Codex）に方針を頼む",
+      "title": "ChatGPT：1つ目の銘柄",
       "method": "post",
       "url": "http://fx-strategy:8090/plan",
       "authorization": {
@@ -218,7 +286,227 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.codex#}}"
+         "value": "{{#collect.codex1#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "claude2",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "Claude：2つ目の銘柄",
+      "method": "post",
+      "url": "http://fx-strategy:8090/plan",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex2",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "ChatGPT：2つ目の銘柄",
+      "method": "post",
+      "url": "http://fx-strategy:8090/plan",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "claude3",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "Claude：3つ目の銘柄",
+      "method": "post",
+      "url": "http://fx-strategy:8090/plan",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude3#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex3",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "ChatGPT：3つ目の銘柄",
+      "method": "post",
+      "url": "http://fx-strategy:8090/plan",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex3#}}"
         }
        ]
       },
@@ -242,11 +530,11 @@
      "id": "show",
      "type": "custom",
      "position": {
-      "x": 1540,
+      "x": 2140,
       "y": 300
      },
      "positionAbsolute": {
-      "x": 1540,
+      "x": 2140,
       "y": 300
      },
      "width": 244,
@@ -259,36 +547,52 @@
       "type": "code",
       "title": "読みやすくまとめる",
       "code_language": "python3",
-      "code": "import json\n\ndef main(claude_status: int, claude_body: str, codex_status: int, codex_body: str) -> dict:\n    out, good = [], 0\n    for name, status, body in ((\"Claude\", claude_status, claude_body), (\"ChatGPT（Codex）\", codex_status, codex_body)):\n        try:\n            data = json.loads(body)\n        except ValueError:\n            data = {}\n        if status == 200:\n            good += 1\n            out.append(data[\"text\"])\n        else:\n            out.append(\"## \" + name + \" の方針は作れませんでした\\n\" + str(data.get(\"error\", status)) + \"　\" + str(data.get(\"detail\", \"\")))\n    return {\"text\": \"\\n\\n---\\n\\n\".join(out), \"made\": good}\n",
+      "code": "import json\n\ndef main(**got) -> dict:\n    out, good = [], 0\n    for i in \"123\":\n        for who, name in ((\"claude\", \"Claude\"), (\"codex\", \"ChatGPT（Codex）\")):\n            try:\n                data = json.loads(got[who + i])\n            except ValueError:\n                data = {}\n            if data.get(\"text\"):\n                good += 1\n            out.append(data.get(\"text\") or \"## \" + name + \" の\" + i + \"つ目の銘柄の方針は作れませんでした\\n\" + str(data.get(\"error\", \"\")) + \"　\" + str(data.get(\"detail\", \"\")))\n    return {\"text\": \"\\n\\n---\\n\\n\".join(out), \"made\": good}\n",
       "variables": [
        {
-        "variable": "claude_status",
+        "variable": "claude1",
         "value_selector": [
-         "claude",
-         "status_code"
-        ],
-        "value_type": "number"
-       },
-       {
-        "variable": "claude_body",
-        "value_selector": [
-         "claude",
+         "claude1",
          "body"
         ],
         "value_type": "string"
        },
        {
-        "variable": "codex_status",
+        "variable": "codex1",
         "value_selector": [
-         "codex",
-         "status_code"
+         "codex1",
+         "body"
         ],
-        "value_type": "number"
+        "value_type": "string"
        },
        {
-        "variable": "codex_body",
+        "variable": "claude2",
         "value_selector": [
-         "codex",
+         "claude2",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "codex2",
+        "value_selector": [
+         "codex2",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "claude3",
+        "value_selector": [
+         "claude3",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "codex3",
+        "value_selector": [
+         "codex3",
          "body"
         ],
         "value_type": "string"
@@ -310,11 +614,11 @@
      "id": "end",
      "type": "custom",
      "position": {
-      "x": 1840,
+      "x": 2440,
       "y": 300
      },
      "positionAbsolute": {
-      "x": 1840,
+      "x": 2440,
       "y": 300
      },
      "width": 244,
@@ -344,58 +648,6 @@
         "value_type": "number"
        }
       ]
-     }
-    },
-    {
-     "id": "collect",
-     "type": "custom",
-     "position": {
-      "x": 940,
-      "y": 300
-     },
-     "positionAbsolute": {
-      "x": 940,
-      "y": 300
-     },
-     "width": 244,
-     "height": 90,
-     "sourcePosition": "right",
-     "targetPosition": "left",
-     "data": {
-      "desc": "",
-      "selected": false,
-      "type": "code",
-      "title": "指示書がそろったか確かめる",
-      "code_language": "python3",
-      "code": "import json\n\ndef main(found: list, symbol: str) -> dict:\n    pieces = {item.get(\"content\", \"\").strip() for item in found}\n    texts = []\n    # Each document must arrive whole, as one chunk: never ask an AI with a part of the instructions.\n    for first, last in ((\"【指示書1：方針の作り方】\", \"【指示書1 ここまで】\"), (\"【指示書2：手法】\", \"【指示書2 ここまで】\")):\n        whole = [p for p in pieces if p.startswith(first) and p.endswith(last)]\n        if len(whole) != 1:\n            raise ValueError(\"ナレッジの指示書が丸ごと届いていません：\" + first)\n        texts.append(whole[0])\n    text = \"\\n\\n\".join(texts)\n    body = lambda trader: json.dumps({\"symbol\": symbol, \"trader\": trader, \"instructions\": text}, ensure_ascii=False)\n    return {\"claude\": body(\"claude\"), \"codex\": body(\"codex\")}\n",
-      "variables": [
-       {
-        "variable": "found",
-        "value_selector": [
-         "read",
-         "result"
-        ],
-        "value_type": "array[object]"
-       },
-       {
-        "variable": "symbol",
-        "value_selector": [
-         "symbol",
-         "output"
-        ],
-        "value_type": "string"
-       }
-      ],
-      "outputs": {
-       "claude": {
-        "type": "string",
-        "children": null
-       },
-       "codex": {
-        "type": "string",
-        "children": null
-       }
-      }
      }
     }
    ],
@@ -461,10 +713,10 @@
      }
     },
     {
-     "id": "collect-claude",
+     "id": "collect-claude1",
      "source": "collect",
      "sourceHandle": "source",
-     "target": "claude",
+     "target": "claude1",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
@@ -476,10 +728,10 @@
      }
     },
     {
-     "id": "collect-codex",
+     "id": "collect-codex1",
      "source": "collect",
      "sourceHandle": "source",
-     "target": "codex",
+     "target": "codex1",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
@@ -491,8 +743,128 @@
      }
     },
     {
-     "id": "claude-show",
-     "source": "claude",
+     "id": "claude1-claude2",
+     "source": "claude1",
+     "sourceHandle": "source",
+     "target": "claude2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude1-codex2",
+     "source": "claude1",
+     "sourceHandle": "source",
+     "target": "codex2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex1-claude2",
+     "source": "codex1",
+     "sourceHandle": "source",
+     "target": "claude2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex1-codex2",
+     "source": "codex1",
+     "sourceHandle": "source",
+     "target": "codex2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude2-claude3",
+     "source": "claude2",
+     "sourceHandle": "source",
+     "target": "claude3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude2-codex3",
+     "source": "claude2",
+     "sourceHandle": "source",
+     "target": "codex3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex2-claude3",
+     "source": "codex2",
+     "sourceHandle": "source",
+     "target": "claude3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex2-codex3",
+     "source": "codex2",
+     "sourceHandle": "source",
+     "target": "codex3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude3-show",
+     "source": "claude3",
      "sourceHandle": "source",
      "target": "show",
      "targetHandle": "target",
@@ -506,8 +878,8 @@
      }
     },
     {
-     "id": "codex-show",
-     "source": "codex",
+     "id": "codex3-show",
+     "source": "codex3",
      "sourceHandle": "source",
      "target": "show",
      "targetHandle": "target",

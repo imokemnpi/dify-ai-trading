@@ -371,4 +371,26 @@ for x in ("propose", "vote"):
 ok("rejected ones are shown as rejected", "- 規則 codex0" in asked[-1][1])
 meet("close", at=M2)
 ok("a rule can fall, a held one can rise, a missing vote holds", state_of()[:2] == [("規則 claude0", "hold"), ("規則 claude1", "adopt")] and {x[1] for x in state_of()[3:]} == {"hold"})
+
+# ---- directions on MT4 and the daily copy
+import daily as dl
+dl.CHARTS, dl.COPIES = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+ask_plan = lambda p: lambda t, prompt, d: p
+ways = lambda: (dl.CHARTS / "Chart-GBPUSD" / "forecast-codex.tsv").read_text().strip().split("\t")
+go_plan = lambda p, at: s.make({"symbol": "GBPUSD#", "trader": "codex", "instructions": "x" * 600}, ask=ask_plan(p), market=lambda x, d: CHART, now=at)
+ok("no chart folder: the plan is still made", go_plan(PLAN, T - timedelta(hours=1))["status"] == "ok")
+(dl.CHARTS / "Chart-GBPUSD").mkdir()
+WAYS = {"W1": "up", "D1": "down", "H4": "neutral", "H1": "up"}
+N = T + timedelta(minutes=5); go_plan({**PLAN, "directions": WAYS}, N)
+ok("directions in the order MT4 reads", ways() == ["2", "GBPUSD#", str(int((N + timedelta(minutes=370)).timestamp())), "down", "up", "neutral", "up"])
+ok("also for a refused plan", refused("plan_rejected", lambda: go_plan({**PLAN, "validHours": 0, "directions": {**WAYS, "D1": "up"}}, N + timedelta(minutes=1))) and ways()[3] == "up")
+called = []
+ok("closed market: no AI", refused("market_closed", lambda: s.make({"symbol": "GBPUSD#", "trader": "codex", "instructions": "x" * 600}, ask=lambda *a: called.append(1), market=lambda x, d: CHART, now=datetime(2026, 12, 18, 22, 15, tzinfo=timezone.utc))) and not called)
+early, morning = datetime(2026, 12, 16, 21, 59, tzinfo=timezone.utc), datetime(2026, 12, 16, 22, 1, tzinfo=timezone.utc)
+ok("a copy after 7:00, once a day", dl.copy(s.DB, early) is None and dl.copy(s.DB, morning).name == "fx-strategy-2026-12-17.sqlite3" and dl.copy(s.DB, morning) is None)
+import sqlite3
+count = lambda f: sqlite3.connect(f).execute("select count(*) from plans").fetchone()[0]
+ok("the copy has the records", count(dl.COPIES / "fx-strategy-2026-12-17.sqlite3") == count(s.DB) > 0)
+for i in range(1, 33): dl.copy(s.DB, morning + timedelta(days=i))
+ok("thirty are kept, nothing half-made", len(list(dl.COPIES.iterdir())) == 30)
 print(passed, "passed")

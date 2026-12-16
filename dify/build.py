@@ -64,6 +64,26 @@ def http(id, y, title, key):
                 retry_config={"retry_enabled": False, "max_retries": 1, "retry_interval": 1000}, variables=[])
 START = node("start", 40, 300, type="start", title="はじめ（銘柄を選ぶ）", variables=[{"variable": "symbol", "label": "銘柄", "type": "select",
          "required": True, "options": ["GBPUSD#", "USDJPY#", "GOLD#"], "default": "GBPUSD#", "max_length": 48}])
+MANY = COLLECT.replace('    body = lambda trader: json.dumps({"symbol": symbol,', '    body = lambda trader, one: json.dumps({"symbol": one,').replace(
+    '    return {"claude": body("claude"), "codex": body("codex")}', '''    names = [s.strip() for s in symbol.split(",")]
+    if len(names) != 3:
+        raise ValueError("銘柄は3つ書いてください")
+    return {a + str(i): body(a, s) for i, s in enumerate(names, 1) for a in ("claude", "codex")}''')
+SHOW3 = '''import json
+
+def main(**got) -> dict:
+    out, good = [], 0
+    for i in "123":
+        for who, name in (("claude", "Claude"), ("codex", "ChatGPT（Codex）")):
+            try:
+                data = json.loads(got[who + i])
+            except ValueError:
+                data = {}
+            if data.get("text"):
+                good += 1
+            out.append(data.get("text") or "## " + name + " の" + i + "つ目の銘柄の方針は作れませんでした\\n" + str(data.get("error", "")) + "　" + str(data.get("detail", "")))
+    return {"text": "\\n\\n---\\n\\n".join(out), "made": good}
+'''
 nodes = [
     START,
     node("query", 340, 300, type="template-transform", title="探す言葉", template="方針 指示 手法 時間 損切 利確 相場 上位 確定 場合", variables=[]),
@@ -84,14 +104,26 @@ nodes = [
 ]
 # A workflow that the clock starts cannot ask for the symbol, so it is written here.
 AUTO = "GBPUSD#"
+SIX = [a + i for i in "123" for a in ("claude", "codex")]
+moved = lambda n, x, y: dict(n, position={"x": x, "y": y}, positionAbsolute={"x": x, "y": y})
+ONE = node("symbol", 190, 480, type="template-transform", title="銘柄", template=AUTO, variables=[])  # the review and the meeting
 auto_nodes = [
-    # 7:15, not 7:00: in winter the day changes at 7:00 in Japan, and there may be no price for some minutes.
-    node("start", 40, 300, type="trigger-schedule", title="平日 7:15 と 15:15（日本時間）", mode="cron", frequency=None,
-         cron_expression="15 7,15 * * 1-5", visual_config=None, timezone="Asia/Tokyo"),
-    node("symbol", 190, 480, type="template-transform", title="銘柄", template=AUTO, variables=[]),
-    *(n for n in nodes if n["id"] not in ("start", "collect")),
-    *(dict(n, data={**n["data"], "variables": [v if v["variable"] != "symbol" else {**v, "value_selector": ["symbol", "output"]}
-                                               for v in n["data"]["variables"]]}) for n in nodes if n["id"] == "collect"),
+    # Every 6 hours from 7:15 (not 7:00: in winter the day changes then, and there may be no price for some minutes).
+    # Monday 1:15 and Saturday from 7:15 find the market closed and end without asking an AI.
+    node("start", 40, 300, type="trigger-schedule", title="7:15 から6時間ごと（日本時間）", mode="cron", frequency=None,
+         cron_expression="15 1,7,13,19 * * 1-6", visual_config=None, timezone="Asia/Tokyo"),
+    node("symbol", 190, 480, type="template-transform", title="銘柄（3つ）", template="GBPUSD#,USDJPY#,GOLD#", variables=[]),
+    *(n for n in nodes if n["id"] in ("query", "read")),
+    node("collect", 940, 300, type="code", title="指示書がそろったか確かめる", code_language="python3", code=MANY,
+         variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
+                    {"variable": "symbol", "value_selector": ["symbol", "output"], "value_type": "string"}],
+         outputs={k: {"type": "string", "children": None} for k in SIX}),
+    *(moved(http(a + i, y, f"{name}：{i}つ目の銘柄", a + i), 940 + 300 * int(i), y) for i in "123" for a, name, y in (("claude", "Claude", 180), ("codex", "ChatGPT", 420))),
+    node("show", 2140, 300, type="code", title="読みやすくまとめる", code_language="python3", code=SHOW3,
+         variables=[{"variable": k, "value_selector": [k, "body"], "value_type": "string"} for k in SIX],
+         outputs={"text": {"type": "string", "children": None}, "made": {"type": "number", "children": None}}),
+    node("end", 2440, 300, type="end", title="できた方針", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
+                                                             for v, t in (("text", "string"), ("made", "number"))]),
 ]
 show_nodes = [
     START,
@@ -181,9 +213,11 @@ def write(file, name, description, icon, nodes, links):
 write("make-plan.yml", "[claude・chatgpt] FX 方針づくり", "ナレッジの指示書を読み、ClaudeとChatGPTが相場の方針を1つずつ作る。注文は出さない。", "🧭", nodes,
       (("start", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
        ("claude", "show"), ("codex", "show"), ("show", "end")))
-write("auto-plan.yml", "[claude・chatgpt] FX 方針づくり（自動・GBPUSD）", "平日の7:15と15:15に、ClaudeとChatGPTがGBPUSDの方針を1つずつ作る。注文は出さない。", "⏰", auto_nodes,
-      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
-       ("claude", "show"), ("codex", "show"), ("show", "end")))
+write("auto-plan.yml", "[claude・chatgpt] FX 方針づくり（自動・3銘柄）", "7:15から6時間ごとに、ClaudeとChatGPTが3銘柄の方針を1つずつ作り、向きをMT4に表示する。注文は出さない。", "⏰", auto_nodes,
+      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude1"), ("collect", "codex1"),
+       # one symbol after the other: an AI makes one plan at a time
+       *((a + i, b + str(int(i) + 1)) for i in "12" for a in ("claude", "codex") for b in ("claude", "codex")),
+       ("claude3", "show"), ("codex3", "show"), ("show", "end")))
 write("show-plan.yml", "[muse] FX 最新の方針", "保存してある、まだ有効な方針を返す。AIは呼ばず、注文も出さない。", "📋", show_nodes,
       (("start", "fetch"), ("fetch", "latest"), ("latest", "end")))
 for file, name, text, icon, title, path in (
@@ -272,7 +306,7 @@ review_nodes = [
     # 6:30 in Japan, Tuesday to Saturday: the New York day is nearly over, and the next plans are made at 7:15.
     node("start", 40, 300, type="trigger-schedule", title="火〜土 6:30（日本時間）", mode="cron", frequency=None,
          cron_expression="30 6 * * 2-6", visual_config=None, timezone="Asia/Tokyo"),
-    next(n for n in auto_nodes if n["id"] == "symbol"),
+    ONE,
     node("query", 340, 300, type="template-transform", title="探す言葉", template="振り返り 記録 結果 方針 評価 教訓 まとめ", variables=[]),
     dict(read, data={**read["data"], "title": "ナレッジから振り返りの指示を読む", "dataset_ids": [REVIEW]}),
     node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=LOOK,
@@ -311,7 +345,7 @@ meeting_nodes = [
     # 15 minutes after the review, so that the newest summary is there, and before the plans of 7:15. Saturday sees Friday's trades.
     node("start", 40, 300, type="trigger-schedule", title="火〜土 6:45（日本時間）", mode="cron", frequency=None,
          cron_expression="45 6 * * 2-6", visual_config=None, timezone="Asia/Tokyo"),
-    next(n for n in auto_nodes if n["id"] == "symbol"),
+    ONE,
     node("query", 340, 300, type="template-transform", title="探す言葉", template="経験則 会議 意見 反論 投票 採用 保留 却下", variables=[]),
     dict(read, data={**read["data"], "title": "ナレッジから会議の指示を読む", "dataset_ids": [MEETING]}),
     node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=MEET,
