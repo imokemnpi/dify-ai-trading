@@ -103,16 +103,16 @@ nodes = [
                                                              for v, t in (("text", "string"), ("made", "number"))]),
 ]
 # A workflow that the clock starts cannot ask for the symbol, so it is written here.
-AUTO = "GBPUSD#"
+AUTO = "GBPUSD#,USDJPY#,GOLD#"
 SIX = [a + i for i in "123" for a in ("claude", "codex")]
 moved = lambda n, x, y: dict(n, position={"x": x, "y": y}, positionAbsolute={"x": x, "y": y})
-ONE = node("symbol", 190, 480, type="template-transform", title="銘柄", template=AUTO, variables=[])  # the review and the meeting
+THREE = node("symbol", 190, 480, type="template-transform", title="銘柄（3つ）", template=AUTO, variables=[])
 auto_nodes = [
     # Every 6 hours from 7:15 (not 7:00: in winter the day changes then, and there may be no price for some minutes).
     # Monday 1:15 and Saturday from 7:15 find the market closed and end without asking an AI.
     node("start", 40, 300, type="trigger-schedule", title="7:15 から6時間ごと（日本時間）", mode="cron", frequency=None,
          cron_expression="15 1,7,13,19 * * 1-6", visual_config=None, timezone="Asia/Tokyo"),
-    node("symbol", 190, 480, type="template-transform", title="銘柄（3つ）", template="GBPUSD#,USDJPY#,GOLD#", variables=[]),
+    THREE,
     *(n for n in nodes if n["id"] in ("query", "read")),
     node("collect", 940, 300, type="code", title="指示書がそろったか確かめる", code_language="python3", code=MANY,
          variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
@@ -283,17 +283,28 @@ def main(found: list, symbol: str) -> dict:
     body = lambda **more: json.dumps({"symbol": symbol, "instructions": text, **more}, ensure_ascii=False)
     return {"claude": body(trader="claude"), "codex": body(trader="codex"), "summary": body()}
 '''
+LOOK3 = LOOK.replace('    body = lambda **more: json.dumps({"symbol": symbol,', '    body = lambda one, **more: json.dumps({"symbol": one,').replace(
+    '    return {"claude": body(trader="claude"), "codex": body(trader="codex"), "summary": body()}', '''    names = [s.strip() for s in symbol.split(",")]
+    if len(names) != 3:
+        raise ValueError("銘柄は3つ書いてください")
+    out = {}
+    for i, s in enumerate(names, 1):
+        out.update({"claude" + str(i): body(s, trader="claude"), "codex" + str(i): body(s, trader="codex"), "summary" + str(i): body(s)})
+    return out''')
 LOOKED = '''import json
 
-def main(claude: str, codex: str, summary: str, status: int) -> dict:
-    out = []
-    for name, body in (("まとめ", summary), ("Claude", claude), ("ChatGPT", codex)):
-        try:
-            data = json.loads(body)
-        except ValueError:
-            data = {}
-        out.append(data.get("text") or "## " + name + " は作れませんでした\\n" + str(data.get("error", "")) + "　" + str(data.get("detail", "")))
-    return {"text": "\\n\\n---\\n\\n".join(out), "ok": 1 if status == 200 else 0}
+def main(symbol: str, **got) -> dict:
+    out, good = [], 0
+    for i, one in enumerate(symbol.split(","), 1):
+        out.append("# " + one.strip())
+        for key, name in (("summary", "まとめ"), ("claude", "Claude"), ("codex", "ChatGPT")):
+            try:
+                data = json.loads(got[key + str(i)])
+            except ValueError:
+                data = {}
+            good += key == "summary" and bool(data.get("text"))
+            out.append(data.get("text") or "## " + name + " は作れませんでした\\n" + str(data.get("error", "")) + "　" + str(data.get("detail", "")))
+    return {"text": "\\n\\n---\\n\\n".join(out), "ok": good}
 '''
 
 
@@ -302,30 +313,33 @@ def post(id, x, y, title, path):
     return dict(made, position={"x": x, "y": y}, positionAbsolute={"x": x, "y": y}, data={**made["data"], "url": "http://fx-strategy:8090" + path})
 
 
+NINE = [a + i for i in "123" for a in ("claude", "codex", "summary")]
 review_nodes = [
     # 6:30 in Japan, Tuesday to Saturday: the New York day is nearly over, and the next plans are made at 7:15.
     node("start", 40, 300, type="trigger-schedule", title="火〜土 6:30（日本時間）", mode="cron", frequency=None,
          cron_expression="30 6 * * 2-6", visual_config=None, timezone="Asia/Tokyo"),
-    ONE,
+    THREE,
     node("query", 340, 300, type="template-transform", title="探す言葉", template="振り返り 記録 結果 方針 評価 教訓 まとめ", variables=[]),
     dict(read, data={**read["data"], "title": "ナレッジから振り返りの指示を読む", "dataset_ids": [REVIEW]}),
-    node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=LOOK,
+    node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=LOOK3,
          variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
                     {"variable": "symbol", "value_selector": ["symbol", "output"], "value_type": "string"}],
-         outputs={k: {"type": "string", "children": None} for k in ("claude", "codex", "summary")}),
-    post("claude", 1240, 180, "Claude が振り返る", "/review"), post("codex", 1240, 420, "ChatGPT（Codex）が振り返る", "/review"),
-    post("summary", 1540, 300, "1つにまとめて保存する", "/review/summary"),
-    node("show", 1840, 300, type="code", title="読みやすく並べる", code_language="python3", code=LOOKED,
-         variables=[{"variable": k, "value_selector": [k, "body"], "value_type": "string"} for k in ("claude", "codex", "summary")]
-         + [{"variable": "status", "value_selector": ["summary", "status_code"], "value_type": "number"}],
+         outputs={k: {"type": "string", "children": None} for k in NINE}),
+    *(post(a + i, 640 + 600 * int(i) + (300 if a == "summary" else 0), y, f"{i}つ目の銘柄：{name}", path) for i in "123" for a, y, name, path in (
+        ("claude", 180, "Claude が振り返る", "/review"), ("codex", 420, "ChatGPT が振り返る", "/review"), ("summary", 300, "1つにまとめて保存", "/review/summary"))),
+    node("show", 3040, 300, type="code", title="読みやすく並べる", code_language="python3", code=LOOKED,
+         variables=[{"variable": "symbol", "value_selector": ["symbol", "output"], "value_type": "string"}]
+         + [{"variable": k, "value_selector": [k, "body"], "value_type": "string"} for k in NINE],
          outputs={"text": {"type": "string", "children": None}, "ok": {"type": "number", "children": None}}),
-    node("end", 2140, 300, type="end", title="振り返り", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
+    node("end", 3340, 300, type="end", title="振り返り", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
                                                             for v, t in (("text", "string"), ("ok", "number"))])]
-write("review.yml", "[claude・chatgpt] FX 振り返り（自動・GBPUSD）", "火〜土の6:30に、2人が前の日の記録を別々に振り返り、1つにまとめる。まとめは次の方針づくりに渡る。", "🪞", review_nodes,
-      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
-       ("claude", "summary"), ("codex", "summary"), ("summary", "show"), ("show", "end")))
+write("review.yml", "[claude・chatgpt] FX 振り返り（自動・3銘柄）", "火〜土の6:30に、2人が前の日の記録を銘柄ごとに別々に振り返り、1つにまとめる。まとめは次の方針づくりに渡る。", "🪞", review_nodes,
+      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude1"), ("collect", "codex1"),
+       *((a + i, "summary" + i) for i in "123" for a in ("claude", "codex")),
+       *(("summary" + i, a + str(int(i) + 1)) for i in "12" for a in ("claude", "codex")), ("summary3", "show"), ("show", "end")))
 
-MEET = LOOK.replace("振り返りの指示", "経験則の会議の指示").replace('"summary": body()}', '"claude2": body(trader="claude"), "codex2": body(trader="codex"), "close": body()}')
+MEET = LOOK.replace("振り返りの指示", "経験則の会議の指示").replace('"summary": body()}', '"claude2": body(trader="claude"), "codex2": body(trader="codex"), "close": body()}').replace(
+    "found: list, symbol: str", "found: list").replace('{"symbol": symbol, "instructions"', '{"instructions"')
 MET = '''import json
 
 def main(close: str, claude: str, codex: str, claude2: str, codex2: str, status: int) -> dict:
@@ -345,12 +359,10 @@ meeting_nodes = [
     # 15 minutes after the review, so that the newest summary is there, and before the plans of 7:15. Saturday sees Friday's trades.
     node("start", 40, 300, type="trigger-schedule", title="火〜土 6:45（日本時間）", mode="cron", frequency=None,
          cron_expression="45 6 * * 2-6", visual_config=None, timezone="Asia/Tokyo"),
-    ONE,
     node("query", 340, 300, type="template-transform", title="探す言葉", template="経験則 会議 意見 反論 投票 採用 保留 却下", variables=[]),
     dict(read, data={**read["data"], "title": "ナレッジから会議の指示を読む", "dataset_ids": [MEETING]}),
     node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=MEET,
-         variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
-                    {"variable": "symbol", "value_selector": ["symbol", "output"], "value_type": "string"}],
+         variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"}],
          outputs={k: {"type": "string", "children": None} for k in steps}),
     post("claude", 1240, 180, "1回目：Claude の意見と案", "/meeting/propose"), post("codex", 1240, 420, "1回目：ChatGPT の意見と案", "/meeting/propose"),
     post("claude2", 1540, 180, "2回目：Claude の反論と投票", "/meeting/vote"), post("codex2", 1540, 420, "2回目：ChatGPT の反論と投票", "/meeting/vote"),
@@ -361,7 +373,7 @@ meeting_nodes = [
          outputs={"text": {"type": "string", "children": None}, "ok": {"type": "number", "children": None}}),
     node("end", 2440, 300, type="end", title="会議の結果", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
                                                               for v, t in (("text", "string"), ("ok", "number"))])]
-write("meeting.yml", "[claude・chatgpt] FX 経験則の会議（自動・GBPUSD）", "決着した売買が10件溜まるごとに、2人が反論し合って投票し、経験則を決める。2人とも採用としたものだけが次の方針づくりに渡る。", "🗳️", meeting_nodes,
-      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
+write("meeting.yml", "[claude・chatgpt] FX 経験則の会議（自動・3銘柄）", "3銘柄合わせて決着した売買が10件溜まるごとに、2人が反論し合って投票し、経験則を決める。2人とも採用としたものだけが次の方針づくりに渡る。", "🗳️", meeting_nodes,
+      (("start", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
        ("claude", "claude2"), ("codex", "claude2"), ("claude", "codex2"), ("codex", "codex2"), ("claude2", "close"), ("codex2", "close"),
        ("close", "show"), ("show", "end")))

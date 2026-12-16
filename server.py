@@ -8,7 +8,7 @@ GET  /plans/latest?symbol=GBPUSD%23
 GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}
 POST /review        {"symbol", "trader", "instructions"}; POST /review/summary {"symbol", "instructions"}: the daily look back
-POST /meeting/propose, /meeting/vote {"symbol", "trader", "instructions"}; POST /meeting/close {"symbol"}: every 10 decided trades
+POST /meeting/propose, /meeting/vote {"trader", "instructions"}; POST /meeting/close {}: every 10 decided trades
 GET  /check?symbol=GBPUSD%23       a few lines: how far the price is from the zones
 GET  /feedback?symbol=GBPUSD%23    the signals and what would have become of them
 GET  /notes                        the messages to muse (written only at home, see messages.py)
@@ -279,7 +279,7 @@ def make(body, ask=ask, market=market, now=None):
         deadline = time.monotonic() + TOTAL_SECONDS
         chart = market(symbol, deadline)
         with closing(database()) as db:
-            lessons, rules = reviews.latest(db, symbol, now), meetings.rules(db, symbol)
+            lessons, rules = reviews.latest(db, symbol, now), meetings.rules(db)
         past = "\n\n# 前回の振り返り\n\n参考。少ない記録からの仮説なので、今の相場と合わなければ従わなくてよい。\n\n" + lessons if lessons else ""
         if rules:
             past = "\n\n# 経験則\n\n結果で確かめたもの。従わないときは、理由を cautions に書く。\n\n" + rules + past
@@ -407,7 +407,7 @@ def records(db, symbol, now):
     if not plans:
         return ""
     said = db.execute("SELECT * FROM replies WHERE created>? ORDER BY id DESC LIMIT 20", (start,)).fetchall()
-    parts = ["# 今の経験則\n" + (meetings.rules(db, symbol) or "まだない"), "# 前回のまとめ\n" + (reviews.latest(db, symbol, now) or "まだない"), "# この間の方針"]
+    parts = ["# 今の経験則\n" + (meetings.rules(db) or "まだない"), "# 前回のまとめ\n" + (reviews.latest(db, symbol, now) or "まだない"), "# この間の方針"]
     parts += [readable({**r, "plan": json.loads(r["plan"])}) for r in plans[-8:]]
     parts += ["# シグナルと結果（前の分も含む）", signals.feedback(db, symbol)["text"], "# 執行役（ぜじ）の報告"]
     return "\n\n".join(parts + ["\n".join(f"- {messages.shown(r['created'])} {r['text']}" for r in reversed(said)) or "なし"])
@@ -441,23 +441,23 @@ def review(body, ask=ask, market=market, now=None):
 
 def meeting(stage, body, ask=ask, now=None):
     """One step of the meeting. Without enough decided trades every step only says so, and no AI is asked."""
-    symbol, trader, instructions = known(body.get("symbol")), body.get("trader"), body.get("instructions")
+    trader, instructions = body.get("trader"), body.get("instructions")
     if stage != "close" and (trader not in TRADERS or not isinstance(instructions, str) or len(instructions) < 200):
-        raise PlanError(400, "invalid_request", "symbol, trader and instructions (200+ characters) are needed")
+        raise PlanError(400, "invalid_request", "trader and instructions (200+ characters) are needed")
     now, deadline = now or datetime.now(timezone.utc), time.monotonic() + TOTAL_SECONDS
     with closing(database()) as db, db:
-        why = meetings.waiting(db, symbol)
+        why = meetings.waiting(db)
         if why:
             return {"text": why, "held": 0}
-        proposals, votes = meetings.said(db, symbol, "propose", now), meetings.said(db, symbol, "vote", now)
-        items = meetings.candidates(db, symbol, proposals if stage != "propose" else {})
+        proposals, votes = meetings.said(db, "propose", now), meetings.said(db, "vote", now)
+        items = meetings.candidates(db, proposals if stage != "propose" else {})
         # A vote counts only for the very list it was cast on: a proposal made again in between makes it void.
         votes = {a: v for a, v in votes.items() if v[1]["on"] == meetings.listed(items)}
         if stage != "propose" and set(proposals) != set(TRADERS) or stage == "close" and set(votes) != set(TRADERS):
             raise PlanError(409, "not_everyone_spoke", "2人の発言がそろっていないので、何も決めない。次の朝にやり直す")
         if stage == "close":
-            return {"text": meetings.close(db, symbol, proposals, votes, now), "held": 1}
-        paper = meetings.material(db, symbol) + "\n\n# 投票するもの\n" + meetings.listed(items)
+            return {"text": meetings.close(db, proposals, votes, now), "held": 1}
+        paper = meetings.material(db) + "\n\n# 投票するもの\n" + meetings.listed(items)
         if stage == "vote":
             paper += "\n\n# 1回目の意見\n" + meetings.spoken(proposals)
     me = meetings.NAMES[trader]
@@ -469,7 +469,7 @@ def meeting(stage, body, ask=ask, now=None):
     else:
         answer["on"] = meetings.listed(items)
     with closing(database()) as db, db:
-        meetings.say(db, symbol, stage, trader, answer, now)
+        meetings.say(db, stage, trader, answer, now)
     return {"text": f"## {me}の{'意見' if stage == 'propose' else '反論'}\n{answer['opinion' if stage == 'propose' else 'answer']}", "held": 1}
 
 
@@ -487,7 +487,7 @@ def show_feedback(symbol, market=market):
             note = f"\n\n相場データを更新できなかったので、決着待ちの分は前回の判定のままです（{error.code}）。"
     with closing(database()) as db:
         result, lessons = signals.feedback(db, symbol), reviews.latest(db, symbol, datetime.now(timezone.utc))
-        rules = meetings.rules(db, symbol)
+        rules = meetings.rules(db)
     return {**result, "text": result["text"] + note + "".join("\n\n" + x for x in (rules, lessons) if x)}
 
 

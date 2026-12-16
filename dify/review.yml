@@ -1,7 +1,7 @@
 {
  "app": {
-  "name": "[claude・chatgpt] FX 振り返り（自動・GBPUSD）",
-  "description": "火〜土の6:30に、2人が前の日の記録を別々に振り返り、1つにまとめる。まとめは次の方針づくりに渡る。",
+  "name": "[claude・chatgpt] FX 振り返り（自動・3銘柄）",
+  "description": "火〜土の6:30に、2人が前の日の記録を銘柄ごとに別々に振り返り、1つにまとめる。まとめは次の方針づくりに渡る。",
   "icon": "🪞",
   "icon_background": "#E4F7F1",
   "icon_type": "emoji",
@@ -63,8 +63,8 @@
       "desc": "",
       "selected": false,
       "type": "template-transform",
-      "title": "銘柄",
-      "template": "GBPUSD#",
+      "title": "銘柄（3つ）",
+      "template": "GBPUSD#,USDJPY#,GOLD#",
       "variables": []
      }
     },
@@ -149,7 +149,7 @@
       "type": "code",
       "title": "指示がそろったか確かめる",
       "code_language": "python3",
-      "code": "import json\n\ndef main(found: list, symbol: str) -> dict:\n    whole = {p for p in (item.get(\"content\", \"\").strip() for item in found) if p.startswith(\"【振り返りの指示】\") and p.endswith(\"【振り返りの指示 ここまで】\")}\n    if len(whole) != 1:\n        raise ValueError(\"ナレッジの「FX 振り返りの指示」が丸ごと届いていません\")\n    text = whole.pop()\n    body = lambda **more: json.dumps({\"symbol\": symbol, \"instructions\": text, **more}, ensure_ascii=False)\n    return {\"claude\": body(trader=\"claude\"), \"codex\": body(trader=\"codex\"), \"summary\": body()}\n",
+      "code": "import json\n\ndef main(found: list, symbol: str) -> dict:\n    whole = {p for p in (item.get(\"content\", \"\").strip() for item in found) if p.startswith(\"【振り返りの指示】\") and p.endswith(\"【振り返りの指示 ここまで】\")}\n    if len(whole) != 1:\n        raise ValueError(\"ナレッジの「FX 振り返りの指示」が丸ごと届いていません\")\n    text = whole.pop()\n    body = lambda one, **more: json.dumps({\"symbol\": one, \"instructions\": text, **more}, ensure_ascii=False)\n    names = [s.strip() for s in symbol.split(\",\")]\n    if len(names) != 3:\n        raise ValueError(\"銘柄は3つ書いてください\")\n    out = {}\n    for i, s in enumerate(names, 1):\n        out.update({\"claude\" + str(i): body(s, trader=\"claude\"), \"codex\" + str(i): body(s, trader=\"codex\"), \"summary\" + str(i): body(s)})\n    return out\n",
       "variables": [
        {
         "variable": "found",
@@ -169,15 +169,39 @@
        }
       ],
       "outputs": {
-       "claude": {
+       "claude1": {
         "type": "string",
         "children": null
        },
-       "codex": {
+       "codex1": {
         "type": "string",
         "children": null
        },
-       "summary": {
+       "summary1": {
+        "type": "string",
+        "children": null
+       },
+       "claude2": {
+        "type": "string",
+        "children": null
+       },
+       "codex2": {
+        "type": "string",
+        "children": null
+       },
+       "summary2": {
+        "type": "string",
+        "children": null
+       },
+       "claude3": {
+        "type": "string",
+        "children": null
+       },
+       "codex3": {
+        "type": "string",
+        "children": null
+       },
+       "summary3": {
         "type": "string",
         "children": null
        }
@@ -185,7 +209,7 @@
      }
     },
     {
-     "id": "claude",
+     "id": "claude1",
      "type": "custom",
      "position": {
       "x": 1240,
@@ -203,7 +227,7 @@
       "desc": "",
       "selected": false,
       "type": "http-request",
-      "title": "Claude が振り返る",
+      "title": "1つ目の銘柄：Claude が振り返る",
       "method": "post",
       "url": "http://fx-strategy:8090/review",
       "authorization": {
@@ -219,7 +243,7 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.claude#}}"
+         "value": "{{#collect.claude1#}}"
         }
        ]
       },
@@ -240,7 +264,7 @@
      }
     },
     {
-     "id": "codex",
+     "id": "codex1",
      "type": "custom",
      "position": {
       "x": 1240,
@@ -258,7 +282,7 @@
       "desc": "",
       "selected": false,
       "type": "http-request",
-      "title": "ChatGPT（Codex）が振り返る",
+      "title": "1つ目の銘柄：ChatGPT が振り返る",
       "method": "post",
       "url": "http://fx-strategy:8090/review",
       "authorization": {
@@ -274,7 +298,7 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.codex#}}"
+         "value": "{{#collect.codex1#}}"
         }
        ]
       },
@@ -295,7 +319,7 @@
      }
     },
     {
-     "id": "summary",
+     "id": "summary1",
      "type": "custom",
      "position": {
       "x": 1540,
@@ -313,7 +337,7 @@
       "desc": "",
       "selected": false,
       "type": "http-request",
-      "title": "1つにまとめて保存する",
+      "title": "1つ目の銘柄：1つにまとめて保存",
       "method": "post",
       "url": "http://fx-strategy:8090/review/summary",
       "authorization": {
@@ -329,7 +353,337 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.summary#}}"
+         "value": "{{#collect.summary1#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "claude2",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "2つ目の銘柄：Claude が振り返る",
+      "method": "post",
+      "url": "http://fx-strategy:8090/review",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex2",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "2つ目の銘柄：ChatGPT が振り返る",
+      "method": "post",
+      "url": "http://fx-strategy:8090/review",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "summary2",
+     "type": "custom",
+     "position": {
+      "x": 2140,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2140,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "2つ目の銘柄：1つにまとめて保存",
+      "method": "post",
+      "url": "http://fx-strategy:8090/review/summary",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.summary2#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "claude3",
+     "type": "custom",
+     "position": {
+      "x": 2440,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 2440,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "3つ目の銘柄：Claude が振り返る",
+      "method": "post",
+      "url": "http://fx-strategy:8090/review",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude3#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex3",
+     "type": "custom",
+     "position": {
+      "x": 2440,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 2440,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "3つ目の銘柄：ChatGPT が振り返る",
+      "method": "post",
+      "url": "http://fx-strategy:8090/review",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex3#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "summary3",
+     "type": "custom",
+     "position": {
+      "x": 2740,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 2740,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "3つ目の銘柄：1つにまとめて保存",
+      "method": "post",
+      "url": "http://fx-strategy:8090/review/summary",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.summary3#}}"
         }
        ]
       },
@@ -353,11 +707,11 @@
      "id": "show",
      "type": "custom",
      "position": {
-      "x": 1840,
+      "x": 3040,
       "y": 300
      },
      "positionAbsolute": {
-      "x": 1840,
+      "x": 3040,
       "y": 300
      },
      "width": 244,
@@ -370,39 +724,87 @@
       "type": "code",
       "title": "読みやすく並べる",
       "code_language": "python3",
-      "code": "import json\n\ndef main(claude: str, codex: str, summary: str, status: int) -> dict:\n    out = []\n    for name, body in ((\"まとめ\", summary), (\"Claude\", claude), (\"ChatGPT\", codex)):\n        try:\n            data = json.loads(body)\n        except ValueError:\n            data = {}\n        out.append(data.get(\"text\") or \"## \" + name + \" は作れませんでした\\n\" + str(data.get(\"error\", \"\")) + \"　\" + str(data.get(\"detail\", \"\")))\n    return {\"text\": \"\\n\\n---\\n\\n\".join(out), \"ok\": 1 if status == 200 else 0}\n",
+      "code": "import json\n\ndef main(symbol: str, **got) -> dict:\n    out, good = [], 0\n    for i, one in enumerate(symbol.split(\",\"), 1):\n        out.append(\"# \" + one.strip())\n        for key, name in ((\"summary\", \"まとめ\"), (\"claude\", \"Claude\"), (\"codex\", \"ChatGPT\")):\n            try:\n                data = json.loads(got[key + str(i)])\n            except ValueError:\n                data = {}\n            good += key == \"summary\" and bool(data.get(\"text\"))\n            out.append(data.get(\"text\") or \"## \" + name + \" は作れませんでした\\n\" + str(data.get(\"error\", \"\")) + \"　\" + str(data.get(\"detail\", \"\")))\n    return {\"text\": \"\\n\\n---\\n\\n\".join(out), \"ok\": good}\n",
       "variables": [
        {
-        "variable": "claude",
+        "variable": "symbol",
         "value_selector": [
-         "claude",
+         "symbol",
+         "output"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "claude1",
+        "value_selector": [
+         "claude1",
          "body"
         ],
         "value_type": "string"
        },
        {
-        "variable": "codex",
+        "variable": "codex1",
         "value_selector": [
-         "codex",
+         "codex1",
          "body"
         ],
         "value_type": "string"
        },
        {
-        "variable": "summary",
+        "variable": "summary1",
         "value_selector": [
-         "summary",
+         "summary1",
          "body"
         ],
         "value_type": "string"
        },
        {
-        "variable": "status",
+        "variable": "claude2",
         "value_selector": [
-         "summary",
-         "status_code"
+         "claude2",
+         "body"
         ],
-        "value_type": "number"
+        "value_type": "string"
+       },
+       {
+        "variable": "codex2",
+        "value_selector": [
+         "codex2",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "summary2",
+        "value_selector": [
+         "summary2",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "claude3",
+        "value_selector": [
+         "claude3",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "codex3",
+        "value_selector": [
+         "codex3",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "summary3",
+        "value_selector": [
+         "summary3",
+         "body"
+        ],
+        "value_type": "string"
        }
       ],
       "outputs": {
@@ -421,11 +823,11 @@
      "id": "end",
      "type": "custom",
      "position": {
-      "x": 2140,
+      "x": 3340,
       "y": 300
      },
      "positionAbsolute": {
-      "x": 2140,
+      "x": 3340,
       "y": 300
      },
      "width": 244,
@@ -520,10 +922,10 @@
      }
     },
     {
-     "id": "collect-claude",
+     "id": "collect-claude1",
      "source": "collect",
      "sourceHandle": "source",
-     "target": "claude",
+     "target": "claude1",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
@@ -535,10 +937,10 @@
      }
     },
     {
-     "id": "collect-codex",
+     "id": "collect-codex1",
      "source": "collect",
      "sourceHandle": "source",
-     "target": "codex",
+     "target": "codex1",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
@@ -550,10 +952,10 @@
      }
     },
     {
-     "id": "claude-summary",
-     "source": "claude",
+     "id": "claude1-summary1",
+     "source": "claude1",
      "sourceHandle": "source",
-     "target": "summary",
+     "target": "summary1",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
@@ -565,10 +967,10 @@
      }
     },
     {
-     "id": "codex-summary",
-     "source": "codex",
+     "id": "codex1-summary1",
+     "source": "codex1",
      "sourceHandle": "source",
-     "target": "summary",
+     "target": "summary1",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
@@ -580,8 +982,128 @@
      }
     },
     {
-     "id": "summary-show",
-     "source": "summary",
+     "id": "claude2-summary2",
+     "source": "claude2",
+     "sourceHandle": "source",
+     "target": "summary2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex2-summary2",
+     "source": "codex2",
+     "sourceHandle": "source",
+     "target": "summary2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude3-summary3",
+     "source": "claude3",
+     "sourceHandle": "source",
+     "target": "summary3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex3-summary3",
+     "source": "codex3",
+     "sourceHandle": "source",
+     "target": "summary3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "summary1-claude2",
+     "source": "summary1",
+     "sourceHandle": "source",
+     "target": "claude2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "summary1-codex2",
+     "source": "summary1",
+     "sourceHandle": "source",
+     "target": "codex2",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "summary2-claude3",
+     "source": "summary2",
+     "sourceHandle": "source",
+     "target": "claude3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "summary2-codex3",
+     "source": "summary2",
+     "sourceHandle": "source",
+     "target": "codex3",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "summary3-show",
+     "source": "summary3",
      "sourceHandle": "source",
      "target": "show",
      "targetHandle": "target",

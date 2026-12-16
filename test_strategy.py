@@ -336,25 +336,25 @@ import meetings as mt
 clean(); M = T + timedelta(days=1); asked.clear()
 def trade(i, r, at):
     with s.database() as db:
-        db.execute("insert into signals values(?,?,'GBPUSD#','sell','limit',1.285,1.287,1.281,?,?,'戻り売り',1.28,'accepted','[]',?,?,?)",
-                   (f"m{i}", at.isoformat(), at.isoformat(), plan["id"], "target" if r > 0 else "stop", r, at.isoformat()))
+        db.execute("insert into signals values(?,?,?,'sell','limit',1.285,1.287,1.281,?,?,'戻り売り',1.28,'accepted','[]',?,?,?)",
+                   (f"m{i}", at.isoformat(), "GOLD#" if i % 2 else "GBPUSD#", at.isoformat(), plan["id"], "target" if r > 0 else "stop", r, at.isoformat()))
 votes = {"claude": ["adopt", "adopt", "reject"], "codex": ["adopt", "hold", "reject"]}
 def member(trader, prompt, deadline, schema=None):
     asked.append((trader, prompt))
     if schema is mt.PROPOSE: return {"opinion": "意見 " + trader, "rules": [{"text": "規則 " + trader + str(i), "evidence": "3件"} for i in range(2 if trader == "claude" else 1)]}
     return {"answer": "反論 " + trader, "votes": [{"no": i, "vote": v, "reason": "r"} for i, v in enumerate(votes[trader], 1)]}
-meet = lambda stage, trader=None, at=M: s.meeting(stage, {"symbol": "GBPUSD#", "trader": trader, "instructions": H}, ask=member, now=at)
+meet = lambda stage, trader=None, at=M: s.meeting(stage, {"trader": trader, "instructions": H}, ask=member, now=at)
 for i in range(9): trade(i, 2.0 if i % 3 else -1.0, T + timedelta(hours=2, minutes=i))
 ok("nine trades: no meeting, no AI", all("9/10" in meet(x, "claude")["text"] for x in ("propose", "vote", "close")) and not asked)
 trade(9, 2.0, T + timedelta(hours=3))
 ok("a vote needs both proposals", (meet("propose", "claude"), refused("not_everyone_spoke", lambda: meet("vote", "claude")))[1])
-ok("the first round does not show the other one", "意見 claude" not in (meet("propose", "codex"), asked[-1][1])[1] and "10件、勝ち 7件、合計 +11.00R" in asked[-1][1])
+ok("the first round does not show the other one", "意見 claude" not in (meet("propose", "codex"), asked[-1][1])[1] and "10件、勝ち 7件、合計 +11.00R" in asked[-1][1] and "GOLD#：5件" in asked[-1][1])
 meet("vote", "claude")
 ok("the second round shows both", "意見 codex" in asked[-1][1] and "3. [ChatGPTの新しい案] 規則 codex0" in asked[-1][1])
-ok("nothing is decided on one vote", refused("not_everyone_spoke", lambda: meet("close")) and not mt.living(s.database(), "GBPUSD#"))
+ok("nothing is decided on one vote", refused("not_everyone_spoke", lambda: meet("close")) and not mt.living(s.database()))
 trade(10, -1.0, M + timedelta(seconds=30))  # decided while they talk
 meet("vote", "codex")
-with s.database() as db: mt.say(db, "GBPUSD#", "propose", "codex", {"opinion": "別", "rules": [{"text": "別の案", "evidence": "0件"}]}, M + timedelta(seconds=40))
+with s.database() as db: mt.say(db, "propose", "codex", {"opinion": "別", "rules": [{"text": "別の案", "evidence": "0件"}]}, M + timedelta(seconds=40))
 ok("a proposal made again makes the votes void", refused("not_everyone_spoke", lambda: meet("close")))
 with s.database() as db: db.execute("delete from talks where body like '%別の案%'")
 got = meet("close", at=M + timedelta(minutes=3))["text"]
@@ -363,6 +363,7 @@ ok("only what both adopt is adopted", state_of() == [("規則 claude0", "adopt")
 ok("the next meeting starts from zero, with the late trade", "1/10" in meet("propose", "claude", M + timedelta(hours=1))["text"])
 ok("feedback and review see the rule", "1. 規則 claude0" in s.show_feedback("GBPUSD#", market=closed_market)["text"])
 seen.clear(); s.make({"symbol": "GBPUSD#", "trader": "claude", "instructions": "x" * 600}, ask=lambda t, p, d: seen.append(p) or PLAN, market=lambda x, d: CHART, now=M + timedelta(hours=2))
+ok("a plan for another symbol gets it too", (s.make({"symbol": "USDJPY#", "trader": "claude", "instructions": "x" * 600}, ask=lambda t, p, d: seen.append(p) or PLAN, market=lambda x, d: CHART, now=M + timedelta(hours=2)), "規則 claude0" in seen[1])[1])
 ok("the next plan gets the rule, not the held one", "規則 claude0" in seen[0] and "規則 claude1" not in seen[0])
 for i in range(11, 20): trade(i, -1.0, M + timedelta(hours=3, minutes=i))
 M2 = M + timedelta(days=1); votes.update(claude=["hold", "adopt", "reject", "reject", "reject"], codex=["reject", "adopt"])
@@ -393,4 +394,10 @@ count = lambda f: sqlite3.connect(f).execute("select count(*) from plans").fetch
 ok("the copy has the records", count(dl.COPIES / "fx-strategy-2026-12-17.sqlite3") == count(s.DB) > 0)
 for i in range(1, 33): dl.copy(s.DB, morning + timedelta(days=i))
 ok("thirty are kept, nothing half-made", len(list(dl.COPIES.iterdir())) == 30)
+old = sqlite3.connect(":memory:"); old.row_factory = sqlite3.Row
+old.execute("CREATE TABLE rules(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, changed TEXT NOT NULL, symbol TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, evidence TEXT NOT NULL, state TEXT NOT NULL, votes TEXT NOT NULL)")
+old.execute("CREATE TABLE talks(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, symbol TEXT NOT NULL, stage TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL)")
+old.execute("insert into rules values(1,'a','a','GBPUSD#','claude','前の規則','e','adopt','{}')")
+mt.table(old); mt.table(old); mt.say(old, "propose", "claude", {}, T)
+ok("tables of the first version are brought over", "前の規則" in mt.rules(old))
 print(passed, "passed")
