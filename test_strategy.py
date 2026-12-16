@@ -195,4 +195,21 @@ ok("no M5: no new signal", refused("bars_missing", lambda: send(chart=no_m5(0, 0
 shown = s.show_market("GBPUSD#", market=lambda x, d: CHART | {"bars": {**CHART["bars"], "M5": CHART["bars"]["H1"]}}, now=NOW)
 ok("market data has M5", "### M5" in shown["text"] and shown["price"] == 1.28)
 ok("unknown symbol", refused("invalid_request", lambda: s.show_market("EURUSD")) and refused("invalid_request", lambda: s.show_feedback("")))
+import messages as m
+from contextlib import closing
+def said(work):
+    with closing(s.database()) as db, db: return work(db)
+ok("no message yet", s.show_notes(NOW)["count"] == 0)
+first = said(lambda db: m.say(db, " 今日は見るだけ ", 1, NOW)); said(lambda db: m.say(db, "二つ目", 7, NOW))
+ok("messages are shown in order", s.show_notes(NOW)["text"].index("今日は見るだけ") < s.show_notes(NOW)["text"].index("二つ目"))
+ok("a message ends", s.show_notes(NOW + timedelta(days=1))["count"] == 1)
+def no(work):
+    try: work()
+    except ValueError: return True
+ok("bad messages", no(lambda: said(lambda db: m.say(db, " ", 1, NOW))) and no(lambda: said(lambda db: m.say(db, "x", 91, NOW))) and no(lambda: said(lambda db: m.say(db, "x" * 2001, 1, NOW))))
+ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text": "異常なし"}, NOW)["text"] and "異常なし" in said(lambda db: m.replies(db, 5)))
+ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
+for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
+ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies"})
 print(passed, "passed")

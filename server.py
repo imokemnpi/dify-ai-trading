@@ -8,6 +8,8 @@ GET  /plans/latest?symbol=GBPUSD%23
 GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}: record only
 GET  /feedback?symbol=GBPUSD%23    the signals and what would have become of them
+GET  /notes                        the messages to muse (written only at home, see messages.py)
+POST /replies       {"kind": "report"|"idea"|"trouble", "text": "..."}: what muse has to say
 """
 import json
 import os
@@ -23,6 +25,7 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
+import messages
 import signals
 
 MARKET = os.environ.get("FX_MARKET_URL", "http://fx-market-data:8080")
@@ -249,6 +252,7 @@ def database():
         created TEXT NOT NULL, expires TEXT, price REAL NOT NULL, line_hours INTEGER, status TEXT NOT NULL,
         problems TEXT NOT NULL, plan TEXT NOT NULL, instructions TEXT NOT NULL)""")
     signals.table(db)
+    messages.table(db)
     return db
 
 
@@ -347,6 +351,23 @@ def show_feedback(symbol, market=market):
     return {**result, "text": result["text"] + note}
 
 
+def show_notes(now=None):
+    with closing(database()) as db:
+        return messages.notes(db, now or datetime.now(timezone.utc))
+
+
+def take_reply(body, now=None):
+    with closing(database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")  # the count and the new row belong together
+        try:
+            return messages.reply(db, body, now or datetime.now(timezone.utc))
+        except ValueError as error:
+            raise PlanError(400, "invalid_request", str(error)) from error
+
+
+POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/replies": take_reply}
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, value):
         data = json.dumps(value, ensure_ascii=False).encode()
@@ -374,11 +395,13 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path in ("/market", "/feedback"):
             work = show_market if url.path == "/market" else show_feedback
             self.answer(lambda: work(parse_qs(url.query).get("symbol", [""])[0]))
+        elif url.path == "/notes":
+            self.answer(show_notes)
         else:
             self.send(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path not in ("/plan", "/signals"):
+        if self.path not in POSTS:
             return self.send(404, {"error": "not_found"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -389,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.send(400, {"error": "invalid_request"})
-        self.answer(lambda: (make if self.path == "/plan" else take_signal)(body))
+        self.answer(lambda: POSTS[self.path](body))
 
 
 if __name__ == "__main__":

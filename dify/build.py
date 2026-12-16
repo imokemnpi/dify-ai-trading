@@ -1,11 +1,13 @@
-"""Write the Dify workflows. python -X utf8 build.py <knowledge id>
+"""Write the Dify workflows. python -X utf8 build.py <id of FX 指示書> <id of ぜじへの指示>
 make-plan.yml "[claude・chatgpt] FX 方針づくり": both AIs make a new plan. show-plan.yml "[muse] FX 最新の方針": the saved plans, no AI is called.
 auto-plan.yml: the same as make-plan.yml, but Dify starts it by the clock, for one symbol.
 market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is only checked and written down.
+notes.yml: what muse reads first, the steps from the knowledge and the messages. reply.yml: what muse has to say.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
 import json, sys
 from pathlib import Path
 DATASET = sys.argv[1] if len(sys.argv) > 1 else "00000000-0000-0000-0000-000000000000"
+MUSE = sys.argv[2] if len(sys.argv) > 2 else "00000000-0000-0000-0000-000000000000"
 COLLECT = '''import json
 
 def main(found: list, symbol: str) -> dict:
@@ -186,4 +188,48 @@ for file, name, text, icon, title, path in (
     write(file, name, text, icon, [START, call(340, title, "get", path, 115), *result(640, "結果")],
           (("start", "fetch"), ("fetch", "text"), ("text", "end")))
 write("signal.yml", "[muse] FX トレード執行（記録だけ）", "ぜじの売買シグナルか見送りを検査して記録する。今は実際の注文を出さない。", "✍️", signal_nodes,
+      (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))
+
+NOTES = '''import json
+
+def main(found: list, status: int, body: str) -> dict:
+    # A failed run is right here: muse does nothing when it cannot read its instructions.
+    whole = {p for p in (item.get("content", "").strip() for item in found) if p.startswith("【ぜじへの指示：いつもの手順】") and p.endswith("【ぜじへの指示 ここまで】")}
+    if len(whole) != 1:
+        raise ValueError("ナレッジの「ぜじへの指示」が丸ごと届いていません")
+    if status != 200:
+        raise ValueError("伝言を読めませんでした：" + str(status))
+    data = json.loads(body)
+    return {"text": "# 新しい伝言（いつもの手順より優先）\\n" + data["text"] + "\\n\\n# いつもの手順\\n" + whole.pop(), "count": data["count"]}
+'''
+REPLY = '''import json
+
+def main(kind, text) -> dict:
+    return {"json": json.dumps({"kind": kind, "text": text}, ensure_ascii=False)}
+'''
+read = next(n for n in nodes if n["id"] == "read")
+fetch = call(940, "新しい伝言を読む", "get", "/notes", 30)
+fetch["data"]["params"] = ""
+notes_nodes = [
+    node("start", 40, 300, type="start", title="はじめ", variables=[]),
+    node("query", 340, 300, type="template-transform", title="探す言葉", template="方針 手順 伝言 シグナル 相場 指値 理由 返事", variables=[]),
+    dict(read, data={**read["data"], "title": "ナレッジから「ぜじへの指示」を読む", "dataset_ids": [MUSE]}), fetch,
+    node("text", 1240, 300, type="code", title="1つにまとめる", code_language="python3", code=NOTES,
+         variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
+                    {"variable": "status", "value_selector": ["fetch", "status_code"], "value_type": "number"},
+                    {"variable": "body", "value_selector": ["fetch", "body"], "value_type": "string"}],
+         outputs={"text": {"type": "string", "children": None}, "count": {"type": "number", "children": None}}),
+    node("end", 1540, 300, type="end", title="伝言と手順", outputs=[{"variable": v, "value_selector": ["text", v], "value_type": t}
+                                                             for v, t in (("text", "string"), ("count", "number"))])]
+reply_nodes = [
+    node("start", 40, 300, type="start", title="返事を受け取る", variables=[
+        field("kind", "種類（report＝報告、idea＝気づき、trouble＝困りごと）", "select", True, options=["report", "idea", "trouble"], default="report"),
+        field("text", "内容（2000字まで）", "paragraph", True, max_length=2000)]),
+    node("body", 340, 300, type="code", title="送る形にする", code_language="python3", code=REPLY,
+         variables=[{"variable": v, "value_selector": ["start", v], "value_type": "string"} for v in ("kind", "text")],
+         outputs={"json": {"type": "string", "children": None}}),
+    call(640, "書き残す", "post", "/replies", 30, "{{#body.json#}}"), *result(940, "受付の結果")]
+write("notes.yml", "[muse] FX 伝言を読む", "ぜじが毎回最初に読む。新しい伝言と、ナレッジ「ぜじへの指示」のいつもの手順を返す。", "📮", notes_nodes,
+      (("start", "query"), ("query", "read"), ("read", "fetch"), ("fetch", "text"), ("text", "end")))
+write("reply.yml", "[muse] FX 返事を書く", "ぜじが報告、気づき、困りごとを書き残す。注文や設定は変わらない。", "✉️", reply_nodes,
       (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))

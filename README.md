@@ -10,11 +10,17 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 | Dify のワークフロー「[muse] FX 相場データ」 | W1〜M5の足、移動平均、手描きライン（`dify/market.yml`） |
 | Dify のワークフロー「[muse] FX トレード執行（記録だけ）」 | 売買シグナルか見送りを検査して記録する。**注文は出さない**（`dify/signal.yml`） |
 | Dify のワークフロー「[muse] FX フィードバック」 | シグナルの記録と、その後の5分足から計算した結果（`dify/feedback.yml`） |
+| Dify のナレッジ「ぜじへの指示」 | ぜじが毎回守る手順。**内容を変えるときはここを直す**（`knowledge-muse/` は最初に入れた控え）。最初と最後の【ぜじへの指示…】の行は消さない |
+| Dify のワークフロー「[muse] FX 伝言を読む」 | ぜじが最初に読む。新しい伝言と、上の手順を返す（`dify/notes.yml`） |
+| Dify のワークフロー「[muse] FX 返事を書く」 | ぜじの報告・気づき・困りごとを残す。命令としては扱わない。1日50件まで（`dify/reply.yml`） |
 | `fx-strategy` コンテナ（`server.py`） | 相場データの用意、AIの呼び出し、答えの検査、保存。指示の文は持たない |
 
 - Dify 本体は `C:\dify\docker`（1.21.0）。画面は http://localhost:8088（家のネットワークからも開ける。`dify-setup/docker-compose.override.yaml` のアドレスは自分のPCに合わせる）。鍵は `C:\dify\docker\.env`（公開しない）。
 - Dify から届く社内の相手は `fx-strategy` だけ。`fx-analyzer`（注文の窓口）には届かない。
 - ナレッジに文書を入れるときの設定：汎用／チャンク識別子 `===`／最大チャンク長 4000／インデックス方法「経済的」。文書が丸ごと1つに入らないと、ワークフローは止まる（途中の欠けた指示書でAIに頼まないため）。文書の最初と最後の【指示書…】の行は消さない。
+- 伝言（`messages.py`）：ぜじへの伝言を書けるのは、このPCの中からだけ。外の鍵では読むだけ。
+  - 書く：`'伝える文' | docker exec -i fx-strategy python /app/messages.py say 7`（7日で消える。最長90日。PowerShell 7で使う）
+  - 見る・取り消す・返事を読む：`docker exec fx-strategy python /app/messages.py notes`、`withdraw 番号`、`replies 20`
 - 方針の自動作成：`auto-plan.yml`。平日の7:15と15:15（日本時間）に、GBPUSDの方針をClaudeとChatGPTで作る。時刻はDifyの画面で変えられる。
 - 外からの入口（`door/`）：門番の `fx-door` が、鍵の付いた `POST /openapi/v1/mcp` だけをDifyへ通す。1分60回まで（短い間なら20回まで続けて可）。PCのポートは開けない。`start.ps1` で作り、`test-key.ps1` で鍵の範囲を確かめる。`tunnel.ps1` はTailscaleにつなぐだけで、外には開かない。外への通り道（Tailscale Funnel）は次のコマンドで開け閉めする。開いたままにすると、PCの再起動後も開く。`tunnel.ps1` でコンテナを作り直した時は、必ず閉じた状態で始まる。
   - 開く：`docker exec fx-tunnel tailscale funnel --bg --https=443 --set-path=/openapi/v1/mcp http://fx-door:8080/openapi/v1/mcp`
@@ -23,8 +29,8 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - シグナルの検査（`signals.py`）：有効な方針の価格帯の中か、やめる条件が出ていないか、利確が損切りの1.5倍以上か、未決着は1銘柄1つ・全体2つまで、3連敗か1日−3Rで日本時間の翌日まで停止。
 - 結果の計算：同じ5分足で損切りと利確の両方に触れたら損切りとする。スプレッドは含まない。確定した足だけで決める。期限をまたぐ足では入らない。
 - ワークフローの名前の先頭 `[ ]` とタグは、誰が使うものか。`muse`＝ぜじが外から読むもの、`claude`・`chatgpt`＝2人が作業するもの。付けるのは `install.py label`。
-- 取り込み用のファイルは `python -X utf8 dify/build.py <ナレッジのID>` で作る。公開は `install.py publish <アプリ名>`（ログインなしで開けるページを切ってから公開する）。
+- 取り込み用のファイルは `python -X utf8 dify/build.py <FX 指示書のID> <ぜじへの指示のID>` で作る。公開は `install.py publish <アプリ名>`（ログインなしで開けるページを切ってから公開する）。
 - 最初の取り込み：`dify/install.py` を `dify-api-1` コンテナの中で動かす（使い方はファイルの先頭）。ナレッジを作り、`build.py` でIDを入れた `make-plan.yml` を取り込む。同じ名前のものがあれば何もしない。
 - 方針はAIごとに最新の1つだけが有効。新しい方針が期限切れになっても、前の方針には戻らない。
 - CodexもClaudeも、ファイルを読む・コマンドを動かす機能を止めて呼ぶ。使った形跡があれば答えを捨てる。
-- 作り直し：`docker build -t fx-strategy:4 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
+- 作り直し：`docker build -t fx-strategy:5 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。

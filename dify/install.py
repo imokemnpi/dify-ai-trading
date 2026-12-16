@@ -1,5 +1,5 @@
 """First setup in Dify, through Dify's own services (the same calls its API makes). Run inside the container dify-api-1:
-   python install.py knowledge <folder>   -> creates the knowledge "FX 指示書" with every .md of the folder, prints its id
+   python install.py knowledge <folder> [name]  -> creates the knowledge (FX 指示書 if left out) with every .md of the folder, prints its id
    python install.py app <file.yml>       -> imports the workflow (as a draft), prints its id
    python install.py publish <app name>   -> turns its login-free web page off, then publishes the draft inside Dify
    python install.py label <app name> <new name> <tag> [tag...]  -> renames it and adds tags that say who uses it
@@ -30,13 +30,14 @@ with app.app_context():
     context = RequestContext("fx-dify-install", None, str(rows[0][0]), str(rows[0][1]))
     count = lambda table, name: db.session.execute(text(f"SELECT count(*) FROM {table} WHERE name=:n"), {"n": name}).scalar()
     if sys.argv[1] == "knowledge":
+        NAME = sys.argv[3] if len(sys.argv) > 3 else NAME
         if count("datasets", NAME):
             sys.exit(f"FAILED: {NAME} is already there.")
         files = sorted(Path(sys.argv[2]).glob("*.md"))
         if not files or not all(f.read_text(encoding="utf-8").strip() for f in files):
             sys.exit("FAILED: no .md file in the folder, or an empty one. Nothing was created.")
         from controllers.service_api.dataset.dataset import DatasetCreatePayload
-        values = DatasetCreatePayload.model_validate({"name": NAME, "description": "方針の作り方と売買の手法。ワークフローが毎回ここを読む。",
+        values = DatasetCreatePayload.model_validate({"name": NAME, "description": "ワークフローが毎回ここを読む。最初と最後の【】の行は消さない。",
                                                       "indexing_technique": "economy"}).model_dump()
         values["permission"] = str(values["permission"]) if values.get("permission") else None
         made = application_services().knowledge.datasets.create_dataset_with_requested_permission(context, values=values)

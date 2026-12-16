@@ -1,0 +1,336 @@
+{
+ "app": {
+  "name": "[muse] FX 伝言を読む",
+  "description": "ぜじが毎回最初に読む。新しい伝言と、ナレッジ「ぜじへの指示」のいつもの手順を返す。",
+  "icon": "📮",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "start",
+      "title": "はじめ",
+      "variables": []
+     }
+    },
+    {
+     "id": "query",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "探す言葉",
+      "template": "方針 手順 伝言 シグナル 相場 指値 理由 返事",
+      "variables": []
+     }
+    },
+    {
+     "id": "read",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "knowledge-retrieval",
+      "title": "ナレッジから「ぜじへの指示」を読む",
+      "query_variable_selector": [
+       "query",
+       "output"
+      ],
+      "query_attachment_selector": [],
+      "dataset_ids": [
+       "1434fb75-ea67-4423-bb1d-ebcd9caff554"
+      ],
+      "retrieval_mode": "multiple",
+      "multiple_retrieval_config": {
+       "top_k": 10,
+       "score_threshold": null,
+       "reranking_enable": false
+      }
+     }
+    },
+    {
+     "id": "fetch",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "新しい伝言を読む",
+      "method": "get",
+      "url": "http://fx-strategy:8090/notes",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "",
+      "params": "",
+      "body": {
+       "type": "none",
+       "data": []
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 30,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "text",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "1つにまとめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(found: list, status: int, body: str) -> dict:\n    # A failed run is right here: muse does nothing when it cannot read its instructions.\n    whole = {p for p in (item.get(\"content\", \"\").strip() for item in found) if p.startswith(\"【ぜじへの指示：いつもの手順】\") and p.endswith(\"【ぜじへの指示 ここまで】\")}\n    if len(whole) != 1:\n        raise ValueError(\"ナレッジの「ぜじへの指示」が丸ごと届いていません\")\n    if status != 200:\n        raise ValueError(\"伝言を読めませんでした：\" + str(status))\n    data = json.loads(body)\n    return {\"text\": \"# 新しい伝言（いつもの手順より優先）\\n\" + data[\"text\"] + \"\\n\\n# いつもの手順\\n\" + whole.pop(), \"count\": data[\"count\"]}\n",
+      "variables": [
+       {
+        "variable": "found",
+        "value_selector": [
+         "read",
+         "result"
+        ],
+        "value_type": "array[object]"
+       },
+       {
+        "variable": "status",
+        "value_selector": [
+         "fetch",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "fetch",
+         "body"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "count": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "伝言と手順",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "text",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "count",
+        "value_selector": [
+         "text",
+         "count"
+        ],
+        "value_type": "number"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-query",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "query",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "start",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "query-read",
+     "source": "query",
+     "sourceHandle": "source",
+     "target": "read",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "knowledge-retrieval",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "read-fetch",
+     "source": "read",
+     "sourceHandle": "source",
+     "target": "fetch",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "knowledge-retrieval",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "fetch-text",
+     "source": "fetch",
+     "sourceHandle": "source",
+     "target": "text",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "text-end",
+     "source": "text",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}
