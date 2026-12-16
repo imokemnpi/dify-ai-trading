@@ -1,0 +1,288 @@
+{
+ "app": {
+  "name": "[自動] FX 成績ページ",
+  "description": "毎時25分に、今週の成績のHTMLを作り直す。AIは呼ばず、注文も出さない。",
+  "icon": "📊",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "trigger-schedule",
+      "title": "月〜土の毎時25分（日本時間）",
+      "mode": "cron",
+      "frequency": null,
+      "cron_expression": "25 * * * 1-6",
+      "visual_config": null,
+      "timezone": "Asia/Tokyo"
+     }
+    },
+    {
+     "id": "collect",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "頼む内容（空）",
+      "template": "{}",
+      "variables": []
+     }
+    },
+    {
+     "id": "make",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "成績ページを作り直す",
+      "method": "post",
+      "url": "http://fx-strategy:8090/page",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.output#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "show",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "結果を読む",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(status: int, body: str) -> dict:\n    try:\n        data = json.loads(body)\n    except ValueError:\n        data = {}\n    if status != 200:  # the agent has to see why, so this is an answer and not a failed run\n        return {\"text\": \"できませんでした：\" + str(data.get(\"error\", status)) + \"　\" + str(data.get(\"detail\", \"\")), \"ok\": 0}\n    return {\"text\": data[\"text\"], \"ok\": 1}\n",
+      "variables": [
+       {
+        "variable": "status",
+        "value_selector": [
+         "make",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "make",
+         "body"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "ok": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "できたページ",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "show",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "ok",
+        "value_selector": [
+         "show",
+         "ok"
+        ],
+        "value_type": "number"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-collect",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "collect",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "trigger-schedule",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-make",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "make",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "make-show",
+     "source": "make",
+     "sourceHandle": "source",
+     "target": "show",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "show-end",
+     "source": "show",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}

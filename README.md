@@ -30,6 +30,7 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 経験則の会議（`meetings.py`、`dify/meeting.yml`）：火〜土の6:45に動き、3銘柄合わせて決着した売買が10件溜まっていたら開く。経験則は3銘柄共通。2人が意見と案を出し、相手に反論してから全部の案に投票する。票はプログラムが数え、**2人とも採用としたものだけ**を経験則にして、毎回の方針づくりに渡す（10個まで）。今の経験則も毎回投票し直す。2人の発言がそろわなかったら何も決めず、次の朝にやり直す。決め方はナレッジ「FX 経験則の会議の指示」（控えは `knowledge-meeting/`）。
 - 方針の自動作成：`auto-plan.yml`。7:15から6時間ごと（7:15、13:15、19:15、1:15。月曜7:15〜土曜1:15）に、GBPUSD・USDJPY・GOLDの方針をClaudeとChatGPTで作る。時刻はDifyの画面で変えられる。市場が閉まっている回は、AIを呼ばずに終わる。ぜじの売買と振り返りも同じ3銘柄。
 - MT4の方向表示（`daily.py`）：方針を作るたびに、W1・D1・H4・H1の向きをMT4のパネルに出す。6時間10分で消える。
+- 成績ページ（`page.py`、`page.html`、`dify/page.yml`）：月〜土の毎時25分に、今週のページ `FX-Trade-年-月日-月日.HTML` を `C:\FX-Analyzer\shared\log` に作り直す。AIは呼ばない。データは全部ファイルの中に入っているので、そのまま開ける。
 - 毎日の控え（`daily.py`）：日本時間7時を過ぎた最初の時に、方針・売買・振り返り・経験則の記録を `C:\FX-Analyzer-backup\fx-strategy` に写す。30日分。同じPCの中なので、ディスクの故障には備えられない。
 - 外からの入口（`door/`）：門番の `fx-door` が、鍵の付いた `POST /openapi/v1/mcp` だけをDifyへ通す。1分60回まで（短い間なら20回まで続けて可）。PCのポートは開けない。`start.ps1` で作り、`test-key.ps1` で鍵の範囲を確かめる。`tunnel.ps1` はTailscaleにつなぐだけで、外には開かない。外への通り道（Tailscale Funnel）は次のコマンドで開け閉めする。開いたままにすると、PCの再起動後も開く。`tunnel.ps1` でコンテナを作り直した時は、必ず閉じた状態で始まる。
   - 開く：`docker exec fx-tunnel tailscale funnel --bg --https=443 --set-path=/openapi/v1/mcp http://fx-door:8080/openapi/v1/mcp`
@@ -42,4 +43,4 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 最初の取り込み：`dify/install.py` を `dify-api-1` コンテナの中で動かす（使い方はファイルの先頭）。ナレッジを作り、`build.py` でIDを入れた `make-plan.yml` を取り込む。同じ名前のものがあれば何もしない。
 - 方針はAIごとに最新の1つだけが有効。新しい方針が期限切れになっても、前の方針には戻らない。
 - CodexもClaudeも、ファイルを読む・コマンドを動かす機能を止めて呼ぶ。使った形跡があれば答えを捨てる。
-- 作り直し：`docker build -t fx-strategy:10 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
+- 作り直し：`docker build -t fx-strategy:11 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。

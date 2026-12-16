@@ -222,7 +222,7 @@ ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text":
 ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
 for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
 ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
-ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/page", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
 
 # ---- demo orders, with a pretended EA: the same files, no MT4
 import orders as o
@@ -400,4 +400,20 @@ old.execute("CREATE TABLE talks(id INTEGER PRIMARY KEY AUTOINCREMENT, created TE
 old.execute("insert into rules values(1,'a','a','GBPUSD#','claude','前の規則','e','adopt','{}')")
 mt.table(old); mt.table(old); mt.say(old, "propose", "claude", {}, T)
 ok("tables of the first version are brought over", "前の規則" in mt.rules(old))
+
+# ---- the result page
+import page as pg, json as js, re
+pg.FOLDER = Path(tempfile.mkdtemp())
+W = datetime(2026, 12, 17, 3, tzinfo=timezone.utc)
+ok("weeks", pg.name(pg.week(W)) == "FX-Trade-2026-1214-1218.HTML" == pg.name(pg.week(datetime(2026, 12, 20, 14, 59, tzinfo=timezone.utc))) and pg.name(pg.week(datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc))) == "FX-Trade-2026-1221-1225.HTML")
+with s.database() as db: db.execute("insert into replies(created, kind, text) values(?,'report','</script><b>x')", (W.isoformat(),))
+def down(*a, **k): raise s.PlanError(503, "x")
+read = lambda: js.loads(re.search(r'id="data">(.*?)</script>', (pg.FOLDER / "FX-Trade-2026-1214-1218.HTML").read_text(encoding="utf-8"), re.S).group(1))
+ok("made without prices", "読めませんでした" in s.make_page({}, fetch=down, now=W)["text"] and read()["bars"] == {})
+feed = lambda path, post=False: {} if post else {"marketContext": {"charts": [{**CHART, "freshness": "stale"}]}}
+got = s.make_page({}, fetch=feed, now=W); data = read()
+ok("old prices are shown too", data["bars"]["GBPUSD#"]["H1"][-1][0] >= data["bars"]["GBPUSD#"]["H1"][0][0])
+ok("text cannot break out of the data", data["replies"][-1]["text"] == "</script><b>x")
+ok("the totals match the records", len(data["done"]) == s.database().execute("select count(*) from signals where r is not null and status='accepted'").fetchone()[0] > 0)
+ok("nothing half-written stays", [f.name for f in pg.FOLDER.iterdir()] == ["FX-Trade-2026-1214-1218.HTML"])
 print(passed, "passed")

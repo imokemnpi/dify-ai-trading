@@ -9,6 +9,7 @@ GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}
 POST /review        {"symbol", "trader", "instructions"}; POST /review/summary {"symbol", "instructions"}: the daily look back
 POST /meeting/propose, /meeting/vote {"trader", "instructions"}; POST /meeting/close {}: every 10 decided trades
+POST /page {}: write the result page of this week again
 GET  /check?symbol=GBPUSD%23       a few lines: how far the price is from the zones
 GET  /feedback?symbol=GBPUSD%23    the signals and what would have become of them
 GET  /notes                        the messages to muse (written only at home, see messages.py)
@@ -32,6 +33,7 @@ import daily
 import meetings
 import messages
 import orders
+import page
 import reviews
 import signals
 
@@ -473,6 +475,27 @@ def meeting(stage, body, ask=ask, now=None):
     return {"text": f"## {me}の{'意見' if stage == 'propose' else '反論'}\n{answer['opinion' if stage == 'propose' else 'answer']}", "held": 1}
 
 
+def make_page(body, fetch=fetch, now=None):
+    """Write the week's page again. Without prices (weekend, MT4 off) it is made all the same: old candles, or none."""
+    now, charts = now or datetime.now(timezone.utc), []
+    try:
+        fetch("/collect", post=True)
+    except PlanError:
+        pass
+    try:
+        charts = fetch("/analysis-context")["marketContext"]["charts"]
+    except (PlanError, KeyError, TypeError):
+        pass
+    with closing(database()) as db:
+        data = page.collect(db, charts, SYMBOLS[::-1], now)
+    try:
+        name = page.write(data, now)
+    except OSError as error:
+        raise PlanError(500, "page_not_written", type(error).__name__) from None
+    return {"text": f"{name} を更新しました。今週の注文 {sum(s['status'] == 'accepted' for s in data['signals'])}件、方針 {len(data['plans'])}件"
+            + ("" if data["bars"] else "（ローソク足は読めませんでした）"), "file": name}
+
+
 def show_feedback(symbol, market=market):
     known(symbol)
     with closing(database()) as db:
@@ -505,7 +528,7 @@ def take_reply(body, now=None):
             raise PlanError(400, "invalid_request", str(error)) from error
 
 
-POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/replies": take_reply,
+POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/replies": take_reply, "/page": make_page,
          "/review": lambda body: review(body), "/review/summary": lambda body: review({**body, "trader": None}),
          **{"/meeting/" + stage: lambda body, stage=stage: meeting(stage, body) for stage in ("propose", "vote", "close")}}
 

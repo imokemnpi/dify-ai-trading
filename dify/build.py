@@ -377,3 +377,17 @@ write("meeting.yml", "[claude・chatgpt] FX 経験則の会議（自動・3銘�
       (("start", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
        ("claude", "claude2"), ("codex", "claude2"), ("claude", "codex2"), ("codex", "codex2"), ("claude2", "close"), ("codex2", "close"),
        ("close", "show"), ("show", "end")))
+
+page_nodes = [
+    node("start", 40, 300, type="trigger-schedule", title="月〜土の毎時25分（日本時間）", mode="cron", frequency=None,
+         cron_expression="25 * * * 1-6", visual_config=None, timezone="Asia/Tokyo"),
+    node("collect", 340, 300, type="template-transform", title="頼む内容（空）", template="{}", variables=[]),
+    dict(post("output", 640, 300, "成績ページを作り直す", "/page"), id="make"),
+    node("show", 940, 300, type="code", title="結果を読む", code_language="python3", code=TEXT,
+         variables=[{"variable": "status", "value_selector": ["make", "status_code"], "value_type": "number"},
+                    {"variable": "body", "value_selector": ["make", "body"], "value_type": "string"}],
+         outputs={"text": {"type": "string", "children": None}, "ok": {"type": "number", "children": None}}),
+    node("end", 1240, 300, type="end", title="できたページ", outputs=[{"variable": "text", "value_selector": ["show", "text"], "value_type": "string"},
+                                                             {"variable": "ok", "value_selector": ["show", "ok"], "value_type": "number"}])]
+write("page.yml", "[自動] FX 成績ページ", "毎時25分に、今週の成績のHTMLを作り直す。AIは呼ばず、注文も出さない。", "📊", page_nodes,
+      (("start", "collect"), ("collect", "make"), ("make", "show"), ("show", "end")))

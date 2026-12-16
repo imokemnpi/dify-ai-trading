@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FX デモ売買の成績</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1420;--panel:#121c2b;--edge:#253347;--muted:#a3b0c4;--text:#edf2f9;--claude:#3987e5;--codex:#d98a1f;--up:#2fb99a;--down:#da6577}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Segoe UI","Yu Gothic UI",sans-serif}
+header{border-bottom:1px solid var(--edge);padding:14px clamp(14px,4vw,48px);display:flex;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;align-items:baseline}
+h1{font-size:18px;margin:0}h2{font-size:15px;margin:0}main{max-width:1500px;margin:auto;padding:18px clamp(12px,4vw,48px);display:grid;gap:14px}
+.meta{color:var(--muted);font-size:12px}a{color:#8dbdf5}.panel{background:var(--panel);border:1px solid var(--edge);border-radius:12px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,44%),1fr));gap:12px}.tile{padding:12px 15px}.tile b{display:block;font-size:25px;font-weight:600;line-height:1.35}
+.two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px}.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 15px 4px}
+.buttons{display:flex;gap:5px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:#172337;border:1px solid #30415a;border-radius:7px;padding:4px 11px;cursor:pointer}
+button:hover{background:#223551}button[aria-pressed=true]{background:#2a3d5c;border-color:#7f9dc6}button:focus-visible,canvas:focus-visible{outline:2px solid #8dbdf5;outline-offset:2px}
+canvas{display:block;width:100%;height:380px}.legend{display:flex;gap:6px 14px;flex-wrap:wrap;padding:2px 15px 6px;color:var(--muted);font-size:12px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}.line{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:5px}
+.read{min-height:24px;padding:2px 15px 10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tabs{padding:12px 15px;border-bottom:1px solid var(--edge)}.list{padding:12px 15px;display:grid;gap:9px}
+.card{border:1px solid var(--edge);border-radius:9px;padding:9px 12px;background:#101a28}.card p{margin:4px 0}.chip{font-size:11px;border:1px solid #42536e;border-radius:5px;padding:0 7px;margin-right:5px;white-space:nowrap}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--edge);vertical-align:top}
+th{color:var(--muted);font-weight:normal;white-space:nowrap}td.n{text-align:right;white-space:nowrap}td.w{min-width:220px}.empty{color:var(--muted);padding:14px 2px}ol{margin:4px 0;padding-left:22px}summary{cursor:pointer}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}canvas{height:300px}}
+</style></head><body>
+<header><h1>FX デモ売買の成績</h1><div class="meta" id="head"></div></header>
+<main>
+<div class="tiles" id="tiles"></div>
+<div class="two">
+<section class="panel"><div class="bar"><div class="buttons" id="symbols"></div><div class="buttons" id="frames"></div></div>
+<div class="legend" id="chartKey"></div><canvas id="chart" tabindex="0" aria-label="ローソク足と売買"></canvas><div class="read" id="chartRead"></div></section>
+<section class="panel"><div class="bar"><h2>損益の積み上げ（R、使った方針ごと）</h2></div>
+<div class="legend" id="curveKey"></div><canvas id="curve" tabindex="0" aria-label="損益の積み上げ。数字は下の売買の表にもある"></canvas><div class="read" id="curveRead"></div></section>
+</div>
+<section class="panel"><div class="tabs buttons" id="tabs"></div><div class="list" id="list"></div></section>
+<p class="meta">すべてMT4のデモ口座の結果で、実際のお金は使っていません。1R は、その売買で損切りになった時に失う額です。時刻は日本時間です。</p>
+</main>
+<script type="application/json" id="data">__FX_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), D = JSON.parse($("data").textContent), css = getComputedStyle(document.documentElement);
+const ink = k => css.getPropertyValue("--" + k).trim();
+const NAMES = {claude: "Claude", codex: "ChatGPT", summary: "まとめ"}, ARROW = {up: "↑", down: "↓", neutral: "→"};
+const STANCE = {buy_only: "買いだけ", sell_only: "売りだけ", both: "買いも売りも可", stand_aside: "様子見"};
+const RESULT = {waiting: "約定待ち", entered: "保有中", target: "利確", stop: "損切り", closed: "途中で決済", expired: "約定せず終了", unknown: "判定できない"};
+const STATE = {adopt: "採用", hold: "保留", reject: "却下"}, KIND = {report: "報告", idea: "気づき", trouble: "困りごと"};
+const fmt = new Intl.DateTimeFormat("ja-JP", {timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+const when = t => t ? fmt.format(t) : "—", side = a => a === "buy" ? "買い" : "売り", short = s => s.replace("#", "");
+const px = (s, v) => v == null ? "—" : v.toFixed(s.startsWith("GOLD") ? 2 : s.includes("JPY") ? 3 : 5);
+const signed = (v, d = 2) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toLocaleString("ja-JP", {minimumFractionDigits: d, maximumFractionDigits: d});
+const sum = a => a.reduce((x, y) => x + y, 0);
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v);
+  n.append(...kids.flat().filter(k => k != null && k !== false));
+  return n;
+}
+const who = t => [el("span", {class: "dot", style: `background:${ink(t)}`}), NAMES[t] ?? "—"];
+const chip = t => el("span", {class: "chip"}, t), empty = t => el("div", {class: "empty"}, t);
+function choose(id, values, now, label, pick) {
+  $(id).replaceChildren(...values.map(v => el("button", {"aria-pressed": String(v === now), onclick: () => pick(v)}, label(v))));
+}
+
+// ---- head and numbers
+$("head").replaceChildren(D.back ? el("a", {href: D.back}, "← 前の週") : "", `　${D.from}〜${D.to} の週　更新 ${when(D.made)}`);
+const week = D.done.filter(d => d.at >= D.start), live = D.signals.filter(s => s.status === "accepted" && ["waiting", "entered"].includes(s.result));
+const score = a => a.length ? `${a.length}件中 ${a.filter(d => d.r > 0).length}勝` : "決着した売買なし";
+const tile = (name, value, sub) => el("div", {class: "panel tile"}, el("span", {class: "meta"}, name), el("b", {}, value), el("span", {class: "meta"}, sub));
+$("tiles").replaceChildren(
+  tile("今週の損益", week.length ? signed(sum(week.map(d => d.r))) + "R" : "—", score(week)),
+  tile("通算の損益", D.done.length ? signed(sum(D.done.map(d => d.r))) + "R" : "—", score(D.done)),
+  ...["claude", "codex"].map(t => { const a = D.done.filter(d => d.trader === t); return tile(`通算：${NAMES[t]}の方針`, a.length ? signed(sum(a.map(d => d.r))) + "R" : "—", score(a)); }),
+  tile("デモ口座の残高", D.account ? Math.round(D.account.balance).toLocaleString("ja-JP") + (D.account.currency === "JPY" ? "円" : " " + D.account.currency) : "—",
+    D.ordering ? "デモ注文はオン" : "デモ注文はオフ"),
+  tile("今の注文と保有", live.length + "件", live.length ? live.map(s => `${short(s.symbol)} ${side(s.action)}（${RESULT[s.result]}）`).join("、") : "なし"));
+
+// ---- drawing
+function canvas(id) {
+  const c = $(id), r = c.getBoundingClientRect(), k = devicePixelRatio || 1, g = c.getContext("2d");
+  c.width = r.width * k; c.height = r.height * k; g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, r.width, r.height); g.font = '11px "Segoe UI","Yu Gothic UI",sans-serif';
+  return [g, r.width, r.height];
+}
+function ticks(lo, hi, n = 5) {
+  const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(m => m * p).find(s => s >= raw), out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(Math.abs(v) < step / 1e6 ? 0 : v);
+  return out;
+}
+function rule(g, x1, y1, x2, y2, color, width = 1, dash = []) { g.beginPath(); g.setLineDash(dash); g.strokeStyle = color; g.lineWidth = width; g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.setLineDash([]); }
+function dot(g, x, y, color, r = 4.5) { g.beginPath(); g.arc(x, y, r + 2, 0, 7); g.fillStyle = ink("panel"); g.fill(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = color; g.fill(); }
+function note(g, w, h, text) { g.fillStyle = ink("muted"); g.textAlign = "center"; g.font = '13px "Segoe UI","Yu Gothic UI",sans-serif'; g.fillText(text, w / 2, h / 2); }
+
+const busiest = [...D.signals].reverse().find(s => s.status === "accepted")?.symbol;
+let symbol = busiest ?? (D.symbols.includes("GBPUSD#") ? "GBPUSD#" : D.symbols[0]), frame = "M15", back = 0, hover = null;
+const SHOW = {M15: 110, H1: 90}, SIZE = {M15: 9e5, H1: 36e5};
+const newest = t => D.plans.filter(p => p.symbol === symbol && p.trader === t && p.ok && p.until > D.made).at(-1);
+function chart() {
+  const [g, w, h] = canvas("chart"), all = D.bars[symbol]?.[frame] ?? [], to = all.length - back, bars = all.slice(Math.max(0, to - SHOW[frame]), to);
+  if (!bars.length) { $("chartRead").textContent = ""; return note(g, w, h, "ローソク足を読めませんでした"); }
+  const right = 62, top = 10, low = h - 24, step = (w - right - 8) / bars.length, first = bars[0][0], last = bars.at(-1)[0] + SIZE[frame];
+  const at = t => { let i = bars.findIndex(b => b[0] + SIZE[frame] > t); return 8 + (i < 0 ? bars.length - .5 : i + .5) * step; };
+  const trades = D.signals.filter(s => s.symbol === symbol && s.status === "accepted" && s.at < last && (s.closed ?? D.made) >= first);
+  let lo = Math.min(...bars.map(b => b[3])), hi = Math.max(...bars.map(b => b[2]));
+  const span = hi - lo, plans = back ? [] : ["claude", "codex"].map(newest).filter(Boolean);
+  const want = [...trades.flatMap(s => [s.fill ?? s.entry, s.exit].filter(v => v != null)), ...plans.flatMap(p => p.zones.flatMap(z => [z.low, z.high]))];
+  for (const v of want) if (v > lo - span * .6 && v < hi + span * .6) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * .06; lo -= pad; hi += pad;
+  const y = v => top + (hi - v) / (hi - lo) * (low - top), inside = v => v >= lo && v <= hi;
+  g.textBaseline = "middle"; g.textAlign = "left";
+  for (const v of ticks(lo, hi)) { rule(g, 8, y(v), w - right, y(v), ink("edge")); g.fillStyle = ink("muted"); g.fillText(px(symbol, v), w - right + 6, y(v)); }
+  g.textAlign = "center"; const every = Math.ceil(90 / step);
+  for (let i = Math.floor(every / 2); i < bars.length; i += every) g.fillText(when(bars[i][0]), Math.min(Math.max(8 + (i + .5) * step, 36), w - right - 30), h - 9);
+  plans.forEach((p, k) => p.zones.forEach(z => {
+    if (z.high < lo || z.low > hi) return;
+    const a = y(Math.min(z.high, hi)), b = y(Math.max(z.low, lo)), width = (w - right - 8) * .3, x = w - right - width;
+    g.globalAlpha = .2; g.fillStyle = ink(p.trader); g.fillRect(x, a, width, Math.max(b - a, 2)); g.globalAlpha = 1; g.fillRect(w - right - 3 - k * 5, a, 3, Math.max(b - a, 2));
+  }));
+  bars.forEach((b, i) => {
+    const x = 8 + (i + .5) * step, c = ink(b[4] >= b[1] ? "up" : "down"), body = Math.max(1, Math.min(step - 2, 12));
+    rule(g, x, y(b[2]), x, y(b[3]), c); g.fillStyle = c; g.fillRect(x - body / 2, y(Math.max(b[1], b[4])), body, Math.max(1, Math.abs(y(b[1]) - y(b[4]))));
+  });
+  for (const s of trades) {
+    const price = s.fill ?? s.entry, x = at(s.at), x2 = at(s.closed ?? D.made), color = ink(s.trader ?? "muted");
+    if (!inside(price)) continue;
+    if (s.exit != null && inside(s.exit)) { rule(g, x, y(price), x2, y(s.exit), color, 2); dot(g, x2, y(s.exit), color, 3.5); } else rule(g, x, y(price), x2, y(price), color, 2);
+    if (["waiting", "entered"].includes(s.result)) for (const v of [s.stop, s.target]) if (inside(v)) rule(g, x, y(v), w - right, y(v), ink("muted"), 1.5, [6, 4]);
+    dot(g, x, y(price), color); g.fillStyle = ink("text"); g.textAlign = "left"; g.fillText(s.action === "buy" ? "▲買" : "▼売", x + 8, y(price) + (s.action === "buy" ? 12 : -12));
+  }
+  const i = hover == null ? bars.length - 1 : Math.max(0, Math.min(bars.length - 1, Math.floor((hover - 8) / step))), b = bars[i];
+  if (hover != null) rule(g, 8 + (i + .5) * step, top, 8 + (i + .5) * step, low, ink("muted"));
+  const near = trades.filter(s => Math.abs(at(s.at) - (8 + (i + .5) * step)) < 8);
+  $("chartRead").textContent = `${when(b[0])}　始 ${px(symbol, b[1])}　高 ${px(symbol, b[2])}　安 ${px(symbol, b[3])}　終 ${px(symbol, b[4])}` +
+    near.map(s => `　｜　${side(s.action)} ${px(symbol, s.fill ?? s.entry)} ${RESULT[s.result]}${s.r == null ? "" : " " + signed(s.r) + "R"}`).join("");
+}
+let spot = null;
+function curve() {
+  const [g, w, h] = canvas("curve");
+  if (!D.done.length) { $("curveRead").textContent = ""; return note(g, w, h, "決着した売買がまだありません"); }
+  const run = {claude: 0, codex: 0}, rows = [{claude: 0, codex: 0}, ...D.done.map(d => { run[d.trader] += d.r; return {...run, d}; })];
+  const values = rows.flatMap(r => [r.claude, r.codex]), lo = Math.min(0, ...values), hi = Math.max(1, ...values), pad = (hi - lo) * .08;
+  const left = 40, right = w - 58, top = 12, low = h - 24, x = i => left + i / (rows.length - 1) * (right - left), y = v => top + (hi + pad - v) / (hi - lo + 2 * pad) * (low - top);
+  g.textBaseline = "middle";
+  for (const v of ticks(lo - pad, hi + pad)) { rule(g, left, y(v), right, y(v), v === 0 ? "#51637f" : ink("edge")); g.fillStyle = ink("muted"); g.textAlign = "right"; g.fillText(+v.toFixed(2), left - 7, y(v)); }
+  g.textAlign = "center"; g.fillText("1件目", x(1), h - 9); if (rows.length > 4) g.fillText(`${rows.length - 1}件目`, right, h - 9);
+  const ends = {};
+  for (const t of ["claude", "codex"]) {
+    g.beginPath(); g.lineWidth = 2; g.lineJoin = "round"; g.strokeStyle = ink(t); rows.forEach((r, i) => i ? g.lineTo(x(i), y(r[t])) : g.moveTo(x(0), y(0))); g.stroke();
+    dot(g, right, y(rows.at(-1)[t]), ink(t)); ends[t] = y(rows.at(-1)[t]);
+  }
+  g.textAlign = "left"; g.fillStyle = ink("text");
+  if (Math.abs(ends.claude - ends.codex) > 14) for (const t in ends) g.fillText(signed(rows.at(-1)[t], 1), right + 10, ends[t]);
+  const i = spot == null ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, Math.round((spot - left) / (right - left) * (rows.length - 1)))), r = rows[i];
+  if (spot != null) rule(g, x(i), top, x(i), low, ink("muted"));
+  $("curveRead").textContent = `${i}件目まで　Claude ${signed(r.claude)}R　ChatGPT ${signed(r.codex)}R` + (r.d ? `　｜　${when(r.d.at)} ${short(r.d.symbol)} ${NAMES[r.d.trader]}の方針 ${signed(r.d.r)}R` : "");
+}
+const key = t => el("span", {}, el("span", {class: "line", style: `background:${ink(t)}`}), NAMES[t]);
+$("curveKey").replaceChildren(key("claude"), key("codex"));
+$("chartKey").replaceChildren(el("span", {}, who("claude")), el("span", {}, who("codex")), ...["●：売買（線の先が決済）", "右側の帯：今の方針の価格帯", "点線：損切りと利確"].map(t => el("span", {}, t)));
+for (const [id, set, draw] of [["chart", v => hover = v, chart], ["curve", v => spot = v, curve]]) {
+  $(id).addEventListener("pointermove", e => { set(e.offsetX); draw(); }); $(id).addEventListener("pointerleave", () => { set(null); draw(); });
+}
+function move(n) { const all = D.bars[symbol]?.[frame]?.length ?? 0; back = Math.max(0, Math.min(Math.max(0, all - SHOW[frame]), back + n)); chart(); }
+$("chart").addEventListener("keydown", e => { if (e.key === "ArrowLeft") move(20); if (e.key === "ArrowRight") move(-20); });
+
+// ---- lists
+const symbolCards = a => a.filter(x => x.symbol === symbol).reverse();
+const TABS = {
+  trades: ["売買", () => {
+    const rows = D.signals.filter(s => s.status === "accepted").reverse();
+    if (!rows.length) return [empty("今週はまだ注文がありません。")];
+    const head = ["時刻", "銘柄", "向き", "入る価格", "損切り", "利確", "結果", "R", "損益", "方針", "理由"];
+    return [el("div", {class: "scroll"}, el("table", {}, el("thead", {}, el("tr", {}, head.map(t => el("th", {}, t)))), el("tbody", {}, rows.map(s => el("tr", {},
+      el("td", {}, when(s.at)), el("td", {}, short(s.symbol)), el("td", {}, side(s.action)), ...[s.fill ?? s.entry, s.stop, s.target].map(v => el("td", {class: "n"}, px(s.symbol, v))),
+      el("td", {}, RESULT[s.result] ?? "—", s.ticket ? "" : "（計算上）"), el("td", {class: "n"}, s.r == null ? "—" : signed(s.r)), el("td", {class: "n"}, s.money == null ? "—" : signed(s.money, 0) + "円"),
+      el("td", {}, who(s.trader)), el("td", {class: "w"}, s.reason))))))];
+  }],
+  passed: ["見送り・断り", () => {
+    const rows = D.signals.filter(s => s.status !== "accepted").reverse();
+    return rows.length ? rows.map(s => el("div", {class: "card"}, chip(s.status === "skipped" ? "見送り" : "断り"), `${when(s.at)}　${short(s.symbol)}`,
+      el("p", {}, s.reason), s.problems.length ? el("p", {class: "meta"}, "断った理由：" + s.problems.join(" / ")) : null)) : [empty("今週はまだありません。")];
+  }],
+  plans: ["方針", () => {
+    const rows = symbolCards(D.plans);
+    return rows.length ? rows.map((p, i) => el("details", {class: "card", ...(i < 2 ? {open: ""} : {})}, el("summary", {}, who(p.trader), `　${when(p.at)}　${p.ok ? STANCE[p.stance] : "使えない方針"}　`,
+      el("span", {class: "meta"}, Object.entries(p.directions).map(([k, v]) => k + ARROW[v]).join(" "))), el("p", {}, p.scenario),
+      p.zones.map(z => el("p", {}, `${side(z.side)} ${px(p.symbol, z.low)}〜${px(p.symbol, z.high)}（損切り ${px(p.symbol, z.stop)}／利確 ${px(p.symbol, z.target)}）`, el("br"), el("span", {class: "meta"}, "入る条件：" + z.trigger))),
+      el("p", {class: "meta"}, `やめる条件：${px(p.symbol, p.invalidation.price)} を${p.invalidation.when === "above" ? "上" : "下"}に抜けたら　／　${when(p.until)} まで`),
+      p.problems.length ? el("p", {class: "meta"}, "使えない理由：" + p.problems.join(" / ")) : null)) : [empty("この銘柄の方針は、今週はまだありません。")];
+  }],
+  reviews: ["振り返り", () => {
+    const rows = symbolCards(D.reviews);
+    return rows.length ? rows.map(r => el("details", {class: "card", ...(r.author === "summary" ? {open: ""} : {})}, el("summary", {}, r.author === "summary" ? chip("まとめ") : who(r.author), `　${when(r.at)}`),
+      el("p", {}, r.text), r.lessons.length ? [el("span", {class: "meta"}, "次に生かすこと"), el("ol", {}, r.lessons.map(x => el("li", {}, x)))] : null)) : [empty("この銘柄の振り返りは、今週はまだありません。火〜土の6:30に作ります。")];
+  }],
+  rules: ["経験則", () => [el("div", {class: "meta"}, `次の会議まで：決着した売買 ${D.counted}/${D.needed} 件（3銘柄共通）`),
+    ...(D.rules.length ? D.rules.map(r => el("details", {class: "card"}, el("summary", {}, chip(STATE[r.state]), r.text), el("p", {class: "meta"}, "根拠：" + r.evidence),
+      Object.entries(r.votes).map(([t, v]) => el("p", {}, who(t), `：${STATE[v.vote]}。${v.reason}`)))) : [empty("経験則はまだありません。")])]],
+  replies: ["ぜじの返事", () => D.replies.length ? [...D.replies].reverse().map(r => el("div", {class: "card"}, chip(KIND[r.kind] ?? r.kind), el("span", {class: "meta"}, when(r.at)), el("p", {style: "white-space:pre-wrap"}, r.text))) : [empty("今週はまだありません。")]],
+};
+let tab = "trades";
+function list() { choose("tabs", Object.keys(TABS), tab, t => TABS[t][0] + (["plans", "reviews"].includes(t) ? `（${short(symbol)}）` : ""), t => { tab = t; list(); }); $("list").replaceChildren(...TABS[tab][1]().flat()); }
+function bars() {
+  choose("symbols", D.symbols, symbol, short, s => { symbol = s; back = 0; bars(); chart(); list(); });
+  choose("frames", ["M15", "H1"], frame, f => f, f => { frame = f; back = 0; bars(); chart(); });
+  $("frames").append(el("button", {"aria-label": "前の時間へ", onclick: () => move(50)}, "←"), el("button", {"aria-label": "新しい時間へ", onclick: () => move(-50)}, "→"));
+}
+bars(); list(); chart(); curve();
+addEventListener("resize", () => { chart(); curve(); });
+</script></body></html>
