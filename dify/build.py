@@ -1,5 +1,6 @@
 """Write the Dify workflows. python -X utf8 build.py <knowledge id>
 make-plan.yml "[claude・chatgpt] FX 方針づくり": both AIs make a new plan. show-plan.yml "[muse] FX 最新の方針": the saved plans, no AI is called.
+auto-plan.yml: the same as make-plan.yml, but Dify starts it by the clock, for one symbol.
 market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is only checked and written down.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
 import json, sys
@@ -74,6 +75,17 @@ nodes = [
          outputs={"text": {"type": "string", "children": None}, "made": {"type": "number", "children": None}}),
     node("end", 1840, 300, type="end", title="できた方針", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
                                                              for v, t in (("text", "string"), ("made", "number"))]),
+]
+# A workflow that the clock starts cannot ask for the symbol, so it is written here.
+AUTO = "GBPUSD#"
+auto_nodes = [
+    # 7:15, not 7:00: in winter the day changes at 7:00 in Japan, and there may be no price for some minutes.
+    node("start", 40, 300, type="trigger-schedule", title="平日 7:15 と 15:15（日本時間）", mode="cron", frequency=None,
+         cron_expression="15 7,15 * * 1-5", visual_config=None, timezone="Asia/Tokyo"),
+    node("symbol", 190, 480, type="template-transform", title="銘柄", template=AUTO, variables=[]),
+    *(n for n in nodes if n["id"] not in ("start", "collect")),
+    *(dict(n, data={**n["data"], "variables": [v if v["variable"] != "symbol" else {**v, "value_selector": ["symbol", "output"]}
+                                               for v in n["data"]["variables"]]}) for n in nodes if n["id"] == "collect"),
 ]
 show_nodes = [
     START,
@@ -162,6 +174,9 @@ def write(file, name, description, icon, nodes, links):
 
 write("make-plan.yml", "[claude・chatgpt] FX 方針づくり", "ナレッジの指示書を読み、ClaudeとChatGPTが相場の方針を1つずつ作る。注文は出さない。", "🧭", nodes,
       (("start", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
+       ("claude", "show"), ("codex", "show"), ("show", "end")))
+write("auto-plan.yml", "[claude・chatgpt] FX 方針づくり（自動・GBPUSD）", "平日の7:15と15:15に、ClaudeとChatGPTがGBPUSDの方針を1つずつ作る。注文は出さない。", "⏰", auto_nodes,
+      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
        ("claude", "show"), ("codex", "show"), ("show", "end")))
 write("show-plan.yml", "[muse] FX 最新の方針", "保存してある、まだ有効な方針を返す。AIは呼ばず、注文も出さない。", "📋", show_nodes,
       (("start", "fetch"), ("fetch", "latest"), ("latest", "end")))

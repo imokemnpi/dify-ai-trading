@@ -1,0 +1,546 @@
+{
+ "app": {
+  "name": "[claude・chatgpt] FX 方針づくり（自動・GBPUSD）",
+  "description": "平日の7:15と15:15に、ClaudeとChatGPTがGBPUSDの方針を1つずつ作る。注文は出さない。",
+  "icon": "⏰",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "trigger-schedule",
+      "title": "平日 7:15 と 15:15（日本時間）",
+      "mode": "cron",
+      "frequency": null,
+      "cron_expression": "15 7,15 * * 1-5",
+      "visual_config": null,
+      "timezone": "Asia/Tokyo"
+     }
+    },
+    {
+     "id": "symbol",
+     "type": "custom",
+     "position": {
+      "x": 190,
+      "y": 480
+     },
+     "positionAbsolute": {
+      "x": 190,
+      "y": 480
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "銘柄",
+      "template": "GBPUSD#",
+      "variables": []
+     }
+    },
+    {
+     "id": "query",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "探す言葉",
+      "template": "方針 指示 手法 時間 損切 利確 相場 上位 確定 場合",
+      "variables": []
+     }
+    },
+    {
+     "id": "read",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "knowledge-retrieval",
+      "title": "ナレッジから指示書を読む",
+      "query_variable_selector": [
+       "query",
+       "output"
+      ],
+      "query_attachment_selector": [],
+      "dataset_ids": [
+       "801f71b4-9d03-494a-abaa-1bb5c0566cc6"
+      ],
+      "retrieval_mode": "multiple",
+      "multiple_retrieval_config": {
+       "top_k": 10,
+       "score_threshold": null,
+       "reranking_enable": false
+      }
+     }
+    },
+    {
+     "id": "claude",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 180
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 180
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "Claude に方針を頼む",
+      "method": "post",
+      "url": "http://fx-strategy:8090/plan",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.claude#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "codex",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 420
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 420
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "ChatGPT（Codex）に方針を頼む",
+      "method": "post",
+      "url": "http://fx-strategy:8090/plan",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.codex#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "show",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "読みやすくまとめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(claude_status: int, claude_body: str, codex_status: int, codex_body: str) -> dict:\n    out, good = [], 0\n    for name, status, body in ((\"Claude\", claude_status, claude_body), (\"ChatGPT（Codex）\", codex_status, codex_body)):\n        try:\n            data = json.loads(body)\n        except ValueError:\n            data = {}\n        if status == 200:\n            good += 1\n            out.append(data[\"text\"])\n        else:\n            out.append(\"## \" + name + \" の方針は作れませんでした\\n\" + str(data.get(\"error\", status)) + \"　\" + str(data.get(\"detail\", \"\")))\n    return {\"text\": \"\\n\\n---\\n\\n\".join(out), \"made\": good}\n",
+      "variables": [
+       {
+        "variable": "claude_status",
+        "value_selector": [
+         "claude",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "claude_body",
+        "value_selector": [
+         "claude",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "codex_status",
+        "value_selector": [
+         "codex",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "codex_body",
+        "value_selector": [
+         "codex",
+         "body"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "made": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "できた方針",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "show",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "made",
+        "value_selector": [
+         "show",
+         "made"
+        ],
+        "value_type": "number"
+       }
+      ]
+     }
+    },
+    {
+     "id": "collect",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "指示書がそろったか確かめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(found: list, symbol: str) -> dict:\n    pieces = {item.get(\"content\", \"\").strip() for item in found}\n    texts = []\n    # Each document must arrive whole, as one chunk: never ask an AI with a part of the instructions.\n    for first, last in ((\"【指示書1：方針の作り方】\", \"【指示書1 ここまで】\"), (\"【指示書2：手法】\", \"【指示書2 ここまで】\")):\n        whole = [p for p in pieces if p.startswith(first) and p.endswith(last)]\n        if len(whole) != 1:\n            raise ValueError(\"ナレッジの指示書が丸ごと届いていません：\" + first)\n        texts.append(whole[0])\n    text = \"\\n\\n\".join(texts)\n    body = lambda trader: json.dumps({\"symbol\": symbol, \"trader\": trader, \"instructions\": text}, ensure_ascii=False)\n    return {\"claude\": body(\"claude\"), \"codex\": body(\"codex\")}\n",
+      "variables": [
+       {
+        "variable": "found",
+        "value_selector": [
+         "read",
+         "result"
+        ],
+        "value_type": "array[object]"
+       },
+       {
+        "variable": "symbol",
+        "value_selector": [
+         "symbol",
+         "output"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "claude": {
+        "type": "string",
+        "children": null
+       },
+       "codex": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-symbol",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "symbol",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "trigger-schedule",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "symbol-query",
+     "source": "symbol",
+     "sourceHandle": "source",
+     "target": "query",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "query-read",
+     "source": "query",
+     "sourceHandle": "source",
+     "target": "read",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "knowledge-retrieval",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "read-collect",
+     "source": "read",
+     "sourceHandle": "source",
+     "target": "collect",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "knowledge-retrieval",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-claude",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "claude",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-codex",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "codex",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "claude-show",
+     "source": "claude",
+     "sourceHandle": "source",
+     "target": "show",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "codex-show",
+     "source": "codex",
+     "sourceHandle": "source",
+     "target": "show",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "show-end",
+     "source": "show",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}

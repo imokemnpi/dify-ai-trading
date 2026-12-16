@@ -15,7 +15,11 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - Dify 本体は `C:\dify\docker`（1.21.0）。画面は http://localhost:8088（家のネットワークからも開ける。`dify-setup/docker-compose.override.yaml` のアドレスは自分のPCに合わせる）。鍵は `C:\dify\docker\.env`（公開しない）。
 - Dify から届く社内の相手は `fx-strategy` だけ。`fx-analyzer`（注文の窓口）には届かない。
 - ナレッジに文書を入れるときの設定：汎用／チャンク識別子 `===`／最大チャンク長 4000／インデックス方法「経済的」。文書が丸ごと1つに入らないと、ワークフローは止まる（途中の欠けた指示書でAIに頼まないため）。文書の最初と最後の【指示書…】の行は消さない。
-- 外からの入口（`door/`）：門番の `fx-door` が、鍵の付いた `POST /openapi/v1/mcp` だけをDifyへ通す。1分60回まで（短い間なら20回まで続けて可）。PCのポートは開けない。`start.ps1` で作り、`test-key.ps1` で鍵の範囲を確かめる。外への通り道（Tailscale Funnel）はまだ開いていない。
+- 方針の自動作成：`auto-plan.yml`。平日の7:15と15:15（日本時間）に、GBPUSDの方針をClaudeとChatGPTで作る。時刻はDifyの画面で変えられる。
+- 外からの入口（`door/`）：門番の `fx-door` が、鍵の付いた `POST /openapi/v1/mcp` だけをDifyへ通す。1分60回まで（短い間なら20回まで続けて可）。PCのポートは開けない。`start.ps1` で作り、`test-key.ps1` で鍵の範囲を確かめる。`tunnel.ps1` はTailscaleにつなぐだけで、外には開かない。外への通り道（Tailscale Funnel）は次のコマンドで開け閉めする。開いたままにすると、PCの再起動後も開く。`tunnel.ps1` でコンテナを作り直した時は、必ず閉じた状態で始まる。
+  - 開く：`docker exec fx-tunnel tailscale funnel --bg --https=443 --set-path=/openapi/v1/mcp http://fx-door:8080/openapi/v1/mcp`
+  - 閉じる：`docker exec fx-tunnel tailscale funnel reset`
+  - 今の状態：`docker exec fx-tunnel tailscale funnel status`
 - シグナルの検査（`signals.py`）：有効な方針の価格帯の中か、やめる条件が出ていないか、利確が損切りの1.5倍以上か、未決着は1銘柄1つ・全体2つまで、3連敗か1日−3Rで日本時間の翌日まで停止。
 - 結果の計算：同じ5分足で損切りと利確の両方に触れたら損切りとする。スプレッドは含まない。確定した足だけで決める。期限をまたぐ足では入らない。
 - ワークフローの名前の先頭 `[ ]` とタグは、誰が使うものか。`muse`＝ぜじが外から読むもの、`claude`・`chatgpt`＝2人が作業するもの。付けるのは `install.py label`。
