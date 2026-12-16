@@ -15,7 +15,7 @@ FOLDER = Path(os.environ.get("FX_PAGE_DIR", "/pages"))
 TEMPLATE = Path(__file__).with_name("page.html")
 MARK = "__FX_DATA__"
 JST = timezone(timedelta(hours=9))
-CANDLES = {"M15": 500, "H1": 130}
+CANDLES = {"M5": 1500, "M15": 500, "H1": 200, "H4": 200, "D1": 200}  # M5: one trading week
 
 
 def week(now):

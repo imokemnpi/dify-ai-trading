@@ -417,6 +417,7 @@ ok("text cannot break out of the data", data["replies"][-1]["text"] == "</script
 ok("the totals match the records", len(data["done"]) == s.database().execute("select count(*) from signals where r is not null and status='accepted'").fetchone()[0] > 0)
 ok("nothing half-written stays", [f.name for f in pg.FOLDER.iterdir()] == ["FX-Trade-2026-1214-1218.HTML"])
 
+ok("every timeframe is there", set(data["bars"]["GBPUSD#"]) == {"M5", "M15", "H1", "H4", "D1"})
 # ---- the public page and the day's text
 import base64
 out = s.public_page({"file": got["file"], "sha": "abc"}); html = base64.b64decode(out["content"]).decode()

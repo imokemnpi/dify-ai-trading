@@ -87,7 +87,7 @@ function note(g, w, h, text) { g.fillStyle = ink("muted"); g.textAlign = "center
 
 const busiest = [...D.signals].reverse().find(s => s.status === "accepted")?.symbol;
 let symbol = busiest ?? (D.symbols.includes("GBPUSD#") ? "GBPUSD#" : D.symbols[0]), frame = "M15", back = 0, hover = null;
-const SHOW = {M15: 110, H1: 90}, SIZE = {M15: 9e5, H1: 36e5};
+const SHOW = {M5: 120, M15: 110, H1: 90, H4: 90, D1: 90}, SIZE = {M5: 3e5, M15: 9e5, H1: 36e5, H4: 144e5, D1: 864e5};
 const newest = t => D.plans.filter(p => p.symbol === symbol && p.trader === t && p.ok && p.until > D.made).at(-1);
 function chart() {
   const [g, w, h] = canvas("chart"), all = D.bars[symbol]?.[frame] ?? [], to = all.length - back, bars = all.slice(Math.max(0, to - SHOW[frame]), to);
@@ -197,8 +197,8 @@ let tab = "trades";
 function list() { choose("tabs", Object.keys(TABS), tab, t => TABS[t][0] + (["plans", "reviews"].includes(t) ? `（${short(symbol)}）` : ""), t => { tab = t; list(); }); $("list").replaceChildren(...TABS[tab][1]().flat()); }
 function bars() {
   choose("symbols", D.symbols, symbol, short, s => { symbol = s; back = 0; bars(); chart(); list(); });
-  choose("frames", ["M15", "H1"], frame, f => f, f => { frame = f; back = 0; bars(); chart(); });
-  $("frames").append(el("button", {"aria-label": "前の時間へ", onclick: () => move(50)}, "←"), el("button", {"aria-label": "新しい時間へ", onclick: () => move(-50)}, "→"));
+  choose("frames", Object.keys(SIZE), frame, f => f, f => { frame = f; back = 0; bars(); chart(); });
+  $("frames").append(el("button", {"aria-label": "前の時間へ", onclick: () => move(SHOW[frame] * .8 | 0)}, "←"), el("button", {"aria-label": "新しい時間へ", onclick: () => move(-SHOW[frame] * .8 | 0)}, "→"));
 }
 bars(); list(); chart(); curve();
 addEventListener("resize", () => { chart(); curve(); });

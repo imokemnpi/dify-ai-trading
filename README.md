@@ -32,6 +32,7 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - MT4の方向表示（`daily.py`）：方針を作るたびに、W1・D1・H4・H1の向きをMT4のパネルに出す。6時間10分で消える。
 - 成績ページ（`page.py`、`page.html`、`dify/page.yml`）：月〜土の毎時25分に、今週のページ `FX-Trade-年-月日-月日.HTML` を `C:\FX-Analyzer\shared\log` に作り直す。AIは呼ばない。データは全部ファイルの中に入っているので、そのまま開ける。
 - 毎日の成績（`page.daily`、`dify/daily.yml`）：毎日0:08に、ページをGitHub（`running-history`）に載せてから、その日の成績とリンクをDiscordに送る。何もなかった日は送らない。ページを載せられなかった日は、リンクの代わりにその旨を書く。公開するページには、ぜじの返事を入れない。
+  - 公開用のページはDifyのHTTPノードを文字として通る。初期値の上限1MBでは足りなくなるので、Difyの `.env` に `HTTP_REQUEST_NODE_MAX_TEXT_SIZE=10485760`（10MB）を入れてある。
   - Difyのこのワークフローの環境変数に `GITHUB_TOKEN`（`running-history` だけ、ContentsのRead and write）と `DISCORD_WEBHOOK` を入れる。`daily.yml` を入れ直すと空に戻るので、もう一度入れる。
 - 毎日の控え（`daily.py`）：日本時間7時を過ぎた最初の時に、方針・売買・振り返り・経験則の記録を `C:\FX-Analyzer-backup\fx-strategy` に写す。30日分。同じPCの中なので、ディスクの故障には備えられない。
 - 外からの入口（`door/`）：門番の `fx-door` が、鍵の付いた `POST /openapi/v1/mcp` だけをDifyへ通す。1分60回まで（短い間なら20回まで続けて可）。PCのポートは開けない。`start.ps1` で作り、`test-key.ps1` で鍵の範囲を確かめる。`tunnel.ps1` はTailscaleにつなぐだけで、外には開かない。外への通り道（Tailscale Funnel）は次のコマンドで開け閉めする。開いたままにすると、PCの再起動後も開く。`tunnel.ps1` でコンテナを作り直した時は、必ず閉じた状態で始まる。
@@ -45,4 +46,4 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 最初の取り込み：`dify/install.py` を `dify-api-1` コンテナの中で動かす（使い方はファイルの先頭）。ナレッジを作り、`build.py` でIDを入れた `make-plan.yml` を取り込む。同じ名前のものがあれば何もしない。
 - 方針はAIごとに最新の1つだけが有効。新しい方針が期限切れになっても、前の方針には戻らない。
 - CodexもClaudeも、ファイルを読む・コマンドを動かす機能を止めて呼ぶ。使った形跡があれば答えを捨てる。
-- 作り直し：`docker build -t fx-strategy:12 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
+- 作り直し：`docker build -t fx-strategy:13 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
