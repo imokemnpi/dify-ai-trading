@@ -1,4 +1,5 @@
-"""Signals from the trading agent (muse): checked and written down, never sent to MT4. There is no order code here.
+"""Signals from the trading agent (muse): checked and written down. orders.py sends them to the demo account when that is
+switched on, and then the results come from MT4 instead of the candles.
 
 What would have happened is worked out from the 5-minute candles after the signal, so plans and entries can be reviewed
 before any order is placed. When one candle touches both the stop and the target, it counts as the stop.
@@ -8,13 +9,18 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_hex
 from threading import Lock
 
+import orders
+
 ACTIONS, ENTRIES = ("buy", "sell", "skip"), ("market", "limit", "stop")
 MIN_RATIO, MAX_OPEN, MAX_LOSSES, MAX_DAY_R, MAX_MINUTES = 1.5, 2, 3, -3.0, 24 * 60
 OPEN = ("waiting", "entered")
 RESULTS = {"waiting": "入る価格を待っている", "entered": "入った後、決着待ち", "target": "利確に届いた", "stop": "損切りに届いた",
-           "expired": "入らないまま期限切れ", "unknown": "足が残っておらず判定できない"}
+           "expired": "入らないまま期限切れ", "unknown": "足が残っておらず判定できない",
+           "closed": "途中で決済した"}
 JST = timezone(timedelta(hours=9))
 LOCK = Lock()
+NAMES = {"claude": "Claude", "codex": "ChatGPT"}
+STANCES = {"buy_only": "買いだけ", "sell_only": "売りだけ", "both": "買いも売りも可", "stand_aside": "様子見"}
 PIPS = {"GBPUSD#": 0.0001, "USDJPY#": 0.01, "GOLD#": 0.1}
 M5, H1 = timedelta(minutes=5), timedelta(hours=1)
 
@@ -65,7 +71,8 @@ def outcome(signal, bars, seen):
 
 def settle(db, symbol, chart):
     """Work out every undecided signal of this symbol again. Decided ones never change."""
-    for row in db.execute("SELECT * FROM signals WHERE symbol=? AND status='accepted' AND result IN ('waiting','entered')",
+    for row in db.execute("SELECT * FROM signals WHERE symbol=? AND status='accepted' AND result IN ('waiting','entered') "
+                          "AND id NOT IN (SELECT signal_id FROM orders)",
                           (symbol,)).fetchall():
         db.execute("UPDATE signals SET result=?, r=?, closed=? WHERE id=?",
                    (*outcome(row, chart["bars"]["M5"], when(chart["captured_at"])), row["id"]))
@@ -136,9 +143,9 @@ def check(signal, plan, chart, price, undecided, decided, now):
     return bad
 
 
-def receive(db, body, charts, price, plans, now):
+def receive(db, body, charts, price, plans, now, seen=False):
     """Write one signal down. Returns what the agent is told. charts: the signal's own chart first, then those of the other
-    symbols with undecided signals (None when its prices could not be read)."""
+    symbols with undecided signals (None when its prices could not be read). seen: the report of MT4; False = orders are off."""
     chart = next(iter(charts.values()))
     action, kind, minutes, reason = (body.get(k) for k in ("action", "entryType", "expiresMinutes", "reason"))
     if action not in ACTIONS or not isinstance(reason, str) or not 5 <= len(reason.strip()) <= 2000:
@@ -166,6 +173,8 @@ def receive(db, body, charts, price, plans, now):
         unread = [symbol for symbol, other in charts.items() if other is None]
         if unread:
             signal["problems"].append("決着を確認できない銘柄があり、全体の制限を判断できない：" + " / ".join(unread))
+        if seen is not False:
+            signal["problems"] += orders.problems(signal, seen, now)
         signal["status"] = "rejected" if signal["problems"] else "accepted"
         if signal["status"] == "accepted":
             signal["result"] = "entered" if kind == "market" else "waiting"
@@ -177,8 +186,12 @@ def receive(db, body, charts, price, plans, now):
         out += ["理由："] + [f"- {p}" for p in signal["problems"]]
     if signal["status"] == "accepted":
         out.append(f"有効期限 {when(signal['expires']).astimezone(JST):%m/%d %H:%M}（日本時間）")
-    out.append("**実際の注文は出していません。今は検査と記録だけです。**")
-    return {"status": signal["status"], "id": signal["id"], "text": "\n".join(out)}
+    command = None
+    if signal["status"] == "accepted" and seen is not False:
+        command = orders.prepare(db, signal, plan["trader"], seen, now)
+    else:
+        out.append("**注文は出していません。**" if seen is not False else "**実際の注文は出していません。今は検査と記録だけです。**")
+    return {"status": signal["status"], "id": signal["id"], "text": "\n".join(out), "command": command}
 
 
 def glance(db, chart, price, plans, now):
@@ -188,8 +201,12 @@ def glance(db, chart, price, plans, now):
     low, high = min([price, *(b["low"] for b in recent)]), max([price, *(b["high"] for b in recent)])
     out, near = [f"## {symbol} の価格チェック", f"今の価格 {price}（{when(chart['captured_at']).astimezone(JST):%m/%d %H:%M} 日本時間）。"
                  f"直近30分の範囲 {low}〜{high}"], []
+    if len(plans) == 2:
+        views = [STANCES[p["plan"]["stance"]] for p in plans]
+        out.append(f"2人の構え：同じ（{views[0]}）" if views[0] == views[1] else
+                   "2人の構え：違う（" + "、".join(f"{NAMES[p['trader']]}は{v}" for p, v in zip(plans, views)) + "）")
     for plan in plans:
-        name, ended = {"claude": "Claude", "codex": "ChatGPT"}[plan["trader"]], invalidated(plan, chart, price)
+        name, ended = NAMES[plan["trader"]], invalidated(plan, chart, price)
         out.append(f"### {name} の方針 `{plan['id']}`（{when(plan['expires']).astimezone(JST):%m/%d %H:%M} まで）")
         if ended:
             out.append("- **やめる条件が成立している。この方針では売買しない。**")
@@ -218,9 +235,9 @@ def feedback(db, symbol):
     rows = db.execute("SELECT * FROM signals WHERE symbol=? ORDER BY created DESC", (symbol,)).fetchall()
     done = [r for r in rows if r["r"] is not None]
     count = lambda status: sum(r["status"] == status for r in rows)
-    out = [f"## {symbol} の振り返り（計算上の結果。実際の注文ではない）",
+    out = [f"## {symbol} の記録と結果（デモ口座。「デモ注文」と付かないものは計算上の結果）",
            f"受付 {count('accepted')}件／断り {count('rejected')}件／見送り {count('skipped')}件。決着 {len(done)}件、"
-           f"勝ち {sum(r['r'] > 0 for r in done)}件、合計 {sum(r['r'] for r in done):+.2f}R（スプレッドは含まない）"]
+           f"勝ち {sum(r['r'] > 0 for r in done)}件、合計 {sum(r['r'] for r in done):+.2f}R"]
     if not rows:
         out.append("まだシグナルの記録はありません。")
     for r in rows[:20]:
@@ -231,6 +248,10 @@ def feedback(db, symbol):
         line = (f"- {at} {'買い' if r['action'] == 'buy' else '売り'} {r['entry']}（損切り {r['stop']}／利確 {r['target']}）→ "
                 + (RESULTS[r["result"]] + (f"（{r['r']:+.2f}R）" if r["r"] is not None else "") if r["status"] == "accepted"
                    else "断り：" + " / ".join(json.loads(r["problems"]))))
+        order = db.execute("SELECT * FROM orders WHERE signal_id=? AND ticket IS NOT NULL", (r["id"],)).fetchone()
+        if order:
+            line += (f"　デモ注文 #{order['ticket']}" + (f" {order['lots']}ロット" if order["lots"] else "")
+                     + (f" 損益 {order['money']:+,.0f}" if order["money"] is not None else ""))
         out += [line, f"  - 理由：{r['reason']}"]
         plan = db.execute("SELECT plan FROM plans WHERE id=?", (r["plan_id"],)).fetchone()
         if plan:

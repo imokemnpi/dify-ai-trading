@@ -1,7 +1,7 @@
 {
  "app": {
-  "name": "[muse] FX トレード執行（記録だけ）",
-  "description": "ぜじの売買シグナルか見送りを検査して記録する。今は実際の注文を出さない。",
+  "name": "[muse] FX トレード執行（デモ口座）",
+  "description": "ぜじの売買シグナルを検査し、通ったものをMT4のデモ口座に注文する。見送りは記録だけ。",
   "icon": "✍️",
   "icon_background": "#E4F7F1",
   "icon_type": "emoji",
@@ -258,7 +258,7 @@
       "desc": "",
       "selected": false,
       "type": "http-request",
-      "title": "検査して記録する（注文は出さない）",
+      "title": "検査して、デモ口座に注文する",
       "method": "post",
       "url": "http://fx-strategy:8090/signals",
       "authorization": {

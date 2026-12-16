@@ -1,6 +1,6 @@
 # FX 方針づくり（Dify）
 
-Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1つずつ作らせる。注文は出さない。
+Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1つずつ作らせ、ぜじ（Muse）がそれを使ってMT4のデモ口座で売買し、毎朝2人が振り返る。実際のお金は使わない。
 
 | 場所 | 役割 |
 |---|---|
@@ -8,7 +8,7 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 | Dify のワークフロー「[claude・chatgpt] FX 方針づくり」 | 新しい方針を2人に作らせる。取り込み用は `dify/make-plan.yml` |
 | Dify のワークフロー「[muse] FX 最新の方針」 | 保存してある有効な方針を返すだけ。AIは呼ばない。取り込み用は `dify/show-plan.yml` |
 | Dify のワークフロー「[muse] FX 相場データ」 | W1〜M5の足、移動平均、手描きライン（`dify/market.yml`） |
-| Dify のワークフロー「[muse] FX トレード執行（記録だけ）」 | 売買シグナルか見送りを検査して記録する。**注文は出さない**（`dify/signal.yml`） |
+| Dify のワークフロー「[muse] FX トレード執行（デモ口座）」 | 売買シグナルを検査し、通ったものを**MT4のデモ口座に注文する**。見送りは記録だけ（`dify/signal.yml`） |
 | Dify のワークフロー「[muse] FX 価格チェック」 | 今の価格と、方針の価格帯までの距離だけを数行で返す（`dify/check.yml`）。どこまで近ければ全部読むかは、ナレッジ「ぜじへの指示」に書く |
 | Dify のワークフロー「[muse] FX フィードバック」 | シグナルの記録と、その後の5分足から計算した結果（`dify/feedback.yml`） |
 | Dify のナレッジ「ぜじへの指示」 | ぜじが毎回守る手順。**内容を変えるときはここを直す**（`knowledge-muse/` は最初に入れた控え）。最初と最後の【ぜじへの指示…】の行は消さない |
@@ -22,6 +22,11 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 伝言（`messages.py`）：ぜじへの伝言を書けるのは、このPCの中からだけ。外の鍵では読むだけ。
   - 書く：`'伝える文' | docker exec -i fx-strategy python /app/messages.py say 7`（7日で消える。最長90日。PowerShell 7で使う）
   - 見る・取り消す・返事を読む：`docker exec fx-strategy python /app/messages.py notes`、`withdraw 番号`、`replies 20`
+- デモ注文（`orders.py`）：MT4で動いているEA `FxAiTrader` と、`/trade` のファイルだけでやり取りする。EAはデモ口座でしか注文しない。番号（マジック）は、Claudeの方針なら2601、ChatGPTの方針なら2602。前の仕組みと同じ番号なので、**両方を同時に動かさない**。1回の損失は残高の0.5%。成行は使えない。
+  - 状態：`docker exec fx-strategy python /app/orders.py status`
+  - 新しい注文を止める：`... orders.py off`（持っている分の損切りと利確は残る）。始める：`... orders.py on`
+  - 止めて、全部取り消し・決済する：`... orders.py flat`
+- 振り返り（`reviews.py`、`dify/review.yml`）：火〜土の6:30に、2人が記録を別々に振り返り、1つにまとめる。「次に生かすこと」は3つまで。まとめは7日間、次の方針づくりに渡り、「[muse] FX フィードバック」にも出る。保存先は方針と同じデータベース。見方はナレッジ「FX 振り返りの指示」（控えは `knowledge-review/`）。
 - 方針の自動作成：`auto-plan.yml`。平日の7:15と15:15（日本時間）に、GBPUSDの方針をClaudeとChatGPTで作る。時刻はDifyの画面で変えられる。
 - 外からの入口（`door/`）：門番の `fx-door` が、鍵の付いた `POST /openapi/v1/mcp` だけをDifyへ通す。1分60回まで（短い間なら20回まで続けて可）。PCのポートは開けない。`start.ps1` で作り、`test-key.ps1` で鍵の範囲を確かめる。`tunnel.ps1` はTailscaleにつなぐだけで、外には開かない。外への通り道（Tailscale Funnel）は次のコマンドで開け閉めする。開いたままにすると、PCの再起動後も開く。`tunnel.ps1` でコンテナを作り直した時は、必ず閉じた状態で始まる。
   - 開く：`docker exec fx-tunnel tailscale funnel --bg --https=443 --set-path=/openapi/v1/mcp http://fx-door:8080/openapi/v1/mcp`
@@ -30,8 +35,8 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - シグナルの検査（`signals.py`）：有効な方針の価格帯の中か、やめる条件が出ていないか、利確が損切りの1.5倍以上か、未決着は1銘柄1つ・全体2つまで、3連敗か1日−3Rで日本時間の翌日まで停止。
 - 結果の計算：同じ5分足で損切りと利確の両方に触れたら損切りとする。スプレッドは含まない。確定した足だけで決める。期限をまたぐ足では入らない。
 - ワークフローの名前の先頭 `[ ]` とタグは、誰が使うものか。`muse`＝ぜじが外から読むもの、`claude`・`chatgpt`＝2人が作業するもの。付けるのは `install.py label`。
-- 取り込み用のファイルは `python -X utf8 dify/build.py <FX 指示書のID> <ぜじへの指示のID>` で作る。公開は `install.py publish <アプリ名>`（ログインなしで開けるページを切ってから公開する）。
+- 取り込み用のファイルは `python -X utf8 dify/build.py <FX 指示書のID> <ぜじへの指示のID> <FX 振り返りの指示のID>` で作る。公開は `install.py publish <アプリ名>`（ログインなしで開けるページを切ってから公開する）。
 - 最初の取り込み：`dify/install.py` を `dify-api-1` コンテナの中で動かす（使い方はファイルの先頭）。ナレッジを作り、`build.py` でIDを入れた `make-plan.yml` を取り込む。同じ名前のものがあれば何もしない。
 - 方針はAIごとに最新の1つだけが有効。新しい方針が期限切れになっても、前の方針には戻らない。
 - CodexもClaudeも、ファイルを読む・コマンドを動かす機能を止めて呼ぶ。使った形跡があれば答えを捨てる。
-- 作り直し：`docker build -t fx-strategy:6 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
+- 作り直し：`docker build -t fx-strategy:7 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。

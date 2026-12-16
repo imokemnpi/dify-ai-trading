@@ -1,7 +1,8 @@
-"""Write the Dify workflows. python -X utf8 build.py <id of FX 指示書> <id of ぜじへの指示>
+"""Write the Dify workflows. python -X utf8 build.py <id of FX 指示書> <id of ぜじへの指示> <id of FX 振り返りの指示>
 make-plan.yml "[claude・chatgpt] FX 方針づくり": both AIs make a new plan. show-plan.yml "[muse] FX 最新の方針": the saved plans, no AI is called.
 auto-plan.yml: the same as make-plan.yml, but Dify starts it by the clock, for one symbol.
-market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is only checked and written down.
+market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is checked, and sent to the demo account when that is on.
+review.yml: Dify starts the daily look back by the clock.
 check.yml: a few lines, so that muse need not read everything each time.
 notes.yml: what muse reads first, the steps from the knowledge and the messages. reply.yml: what muse has to say.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
@@ -9,6 +10,7 @@ import json, sys
 from pathlib import Path
 DATASET = sys.argv[1] if len(sys.argv) > 1 else "00000000-0000-0000-0000-000000000000"
 MUSE = sys.argv[2] if len(sys.argv) > 2 else "00000000-0000-0000-0000-000000000000"
+REVIEW = sys.argv[3] if len(sys.argv) > 3 else "00000000-0000-0000-0000-000000000000"
 COLLECT = '''import json
 
 def main(found: list, symbol: str) -> dict:
@@ -159,7 +161,7 @@ signal_nodes = [
     node("body", 340, 300, type="code", title="送る形にする", code_language="python3", code=BODY,
          variables=[{"variable": f["variable"], "value_selector": ["start", f["variable"]], "value_type": "number" if f["type"] == "number" else "string"}
                     for f in FIELDS], outputs={"json": {"type": "string", "children": None}}),
-    call(640, "検査して記録する（注文は出さない）", "post", "/signals", 115, "{{#body.json#}}"), *result(940, "受付の結果")]
+    call(640, "検査して、デモ口座に注文する", "post", "/signals", 115, "{{#body.json#}}"), *result(940, "受付の結果")]
 
 
 def write(file, name, description, icon, nodes, links):
@@ -189,7 +191,7 @@ for file, name, text, icon, title, path in (
         ("feedback.yml", "[muse] FX フィードバック", "記録したシグナルと、その後の値動きから計算した結果を返す。実際の注文の結果ではない。", "🔁", "記録と結果を読む", "/feedback")):
     write(file, name, text, icon, [START, call(340, title, "get", path, 115), *result(640, "結果")],
           (("start", "fetch"), ("fetch", "text"), ("text", "end")))
-write("signal.yml", "[muse] FX トレード執行（記録だけ）", "ぜじの売買シグナルか見送りを検査して記録する。今は実際の注文を出さない。", "✍️", signal_nodes,
+write("signal.yml", "[muse] FX トレード執行（デモ口座）", "ぜじの売買シグナルを検査し、通ったものをMT4のデモ口座に注文する。見送りは記録だけ。", "✍️", signal_nodes,
       (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))
 
 NOTES = '''import json
@@ -235,3 +237,55 @@ write("notes.yml", "[muse] FX 伝言を読む", "ぜじが毎回最初に読む�
       (("start", "query"), ("query", "read"), ("read", "fetch"), ("fetch", "text"), ("text", "end")))
 write("reply.yml", "[muse] FX 返事を書く", "ぜじが報告、気づき、困りごとを書き残す。注文や設定は変わらない。", "✉️", reply_nodes,
       (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))
+
+LOOK = '''import json
+
+def main(found: list, symbol: str) -> dict:
+    whole = {p for p in (item.get("content", "").strip() for item in found) if p.startswith("【振り返りの指示】") and p.endswith("【振り返りの指示 ここまで】")}
+    if len(whole) != 1:
+        raise ValueError("ナレッジの「FX 振り返りの指示」が丸ごと届いていません")
+    text = whole.pop()
+    body = lambda **more: json.dumps({"symbol": symbol, "instructions": text, **more}, ensure_ascii=False)
+    return {"claude": body(trader="claude"), "codex": body(trader="codex"), "summary": body()}
+'''
+LOOKED = '''import json
+
+def main(claude: str, codex: str, summary: str, status: int) -> dict:
+    out = []
+    for name, body in (("まとめ", summary), ("Claude", claude), ("ChatGPT", codex)):
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = {}
+        out.append(data.get("text") or "## " + name + " は作れませんでした\\n" + str(data.get("error", "")) + "　" + str(data.get("detail", "")))
+    return {"text": "\\n\\n---\\n\\n".join(out), "ok": 1 if status == 200 else 0}
+'''
+
+
+def post(id, x, y, title, path):
+    made = http(id, y, title, id)
+    return dict(made, position={"x": x, "y": y}, positionAbsolute={"x": x, "y": y}, data={**made["data"], "url": "http://fx-strategy:8090" + path})
+
+
+review_nodes = [
+    # 6:30 in Japan, Tuesday to Saturday: the New York day is nearly over, and the next plans are made at 7:15.
+    node("start", 40, 300, type="trigger-schedule", title="火〜土 6:30（日本時間）", mode="cron", frequency=None,
+         cron_expression="30 6 * * 2-6", visual_config=None, timezone="Asia/Tokyo"),
+    next(n for n in auto_nodes if n["id"] == "symbol"),
+    node("query", 340, 300, type="template-transform", title="探す言葉", template="振り返り 記録 結果 方針 評価 教訓 まとめ", variables=[]),
+    dict(read, data={**read["data"], "title": "ナレッジから振り返りの指示を読む", "dataset_ids": [REVIEW]}),
+    node("collect", 940, 300, type="code", title="指示がそろったか確かめる", code_language="python3", code=LOOK,
+         variables=[{"variable": "found", "value_selector": ["read", "result"], "value_type": "array[object]"},
+                    {"variable": "symbol", "value_selector": ["symbol", "output"], "value_type": "string"}],
+         outputs={k: {"type": "string", "children": None} for k in ("claude", "codex", "summary")}),
+    post("claude", 1240, 180, "Claude が振り返る", "/review"), post("codex", 1240, 420, "ChatGPT（Codex）が振り返る", "/review"),
+    post("summary", 1540, 300, "1つにまとめて保存する", "/review/summary"),
+    node("show", 1840, 300, type="code", title="読みやすく並べる", code_language="python3", code=LOOKED,
+         variables=[{"variable": k, "value_selector": [k, "body"], "value_type": "string"} for k in ("claude", "codex", "summary")]
+         + [{"variable": "status", "value_selector": ["summary", "status_code"], "value_type": "number"}],
+         outputs={"text": {"type": "string", "children": None}, "ok": {"type": "number", "children": None}}),
+    node("end", 2140, 300, type="end", title="振り返り", outputs=[{"variable": v, "value_selector": ["show", v], "value_type": t}
+                                                            for v, t in (("text", "string"), ("ok", "number"))])]
+write("review.yml", "[claude・chatgpt] FX 振り返り（自動・GBPUSD）", "火〜土の6:30に、2人が前の日の記録を別々に振り返り、1つにまとめる。まとめは次の方針づくりに渡る。", "🪞", review_nodes,
+      (("start", "symbol"), ("symbol", "query"), ("query", "read"), ("read", "collect"), ("collect", "claude"), ("collect", "codex"),
+       ("claude", "summary"), ("codex", "summary"), ("summary", "show"), ("show", "end")))

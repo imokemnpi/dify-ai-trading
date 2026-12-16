@@ -222,5 +222,112 @@ ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text":
 ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
 for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
 ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
-ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies"})
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/review", "/review/summary"})
+
+# ---- demo orders, with a pretended EA: the same files, no MT4
+import orders as o
+from pathlib import Path
+o.FOLDER = Path(tempfile.mkdtemp())
+(o.FOLDER / "commands").mkdir(); (o.FOLDER / "receipts").mkdir()
+def ea(at, *lines, mode="demo", ready="1", bid=1.28, ask=1.2801):
+    stamp = int(at.timestamp())
+    (o.FOLDER / "report.tsv").write_text("\n".join([f"account\t{mode}\tJPY\t1000000.00\t1000000.00\t{stamp}\t7200\t1.003\t{ready}\t1",
+        f"symbol\tGBPUSD#\t{bid}\t{ask}\t0.00001\t5\t0\t160\t0.00001\t0.01\t0.01", *lines]) + "\n")
+def line(comment, kind, live=True, magic=2601, ticket=77, opened=1.285, closed=None, close=0, money=0):
+    return "\t".join(map(str, ["order", "live" if live else "hist", ticket, magic, comment, kind, "GBPUSD#", 0.5, opened, 1.287, 1.281, 1, int(closed.timestamp()) if closed else 0, close, money, 0, 0]))
+sentto = lambda: [f.read_text().strip().split("\t") for f in sorted((o.FOLDER / "commands").glob("*.txt"))]
+def answer(text):
+    for f in (o.FOLDER / "commands").glob("*.txt"):
+        (o.FOLDER / "receipts" / f.name).write_text(text + "\n"); f.unlink()
+def answering(text, **kw):
+    def run():
+        for _ in range(60):
+            if sentto(): return answer(text)
+            time.sleep(0.05)
+    t = Thread(target=run); t.start(); got = send(wait_=5, **kw); t.join(); return got
+def send(at=T, chart=None, wait_=0, **kw): return s.take_signal({**GOOD, **kw}, market=lambda x, d: chart or chart5(FLAT, FLAT), now=at, wait=wait_)
+def clean():
+    with s.database() as db: db.execute("delete from signals"); db.execute("delete from orders")
+    for f in [*(o.FOLDER / "commands").iterdir(), *(o.FOLDER / "receipts").iterdir()]: f.unlink()
+def state():
+    return dict(s.database().execute("select o.*, s.status, s.result, s.r, s.problems from orders o join signals s on s.id=o.signal_id").fetchone())
+def sync(at):
+    with s.database() as db: o.sync(db, at)
+clean(); ea(T)
+ok("off at first: nothing is sent", send()["status"] == "accepted" and not sentto())
+with s.database() as db: o.switch(db, "on")
+clean(); got = answering("ok\t77")
+ok("an order goes out", got["status"] == "accepted" and "#77" in got["text"] and state()["state"] == "placed")
+clean(); send(); c = sentto()[0]
+ok("the command is what the EA reads", len(c) == 12 and c[0] == "place" and c[2:11] == ["2601", "GBPUSD#", "sell", "1.285", "1.287", "1.281", "5000.0", "limit", str(int((T + timedelta(minutes=60)).timestamp()))] and len(c[1]) <= 24)
+ok("no answer yet is said", "まだ返事" in (clean(), send())[1]["text"])
+ok("and it blocks a second one", "まだ決着していない" in send(T + timedelta(seconds=1))["text"] and len(sentto()) == 1)
+later = T + timedelta(minutes=13); ea(later); sync(later)
+ok("no answer at all is a refusal", state()["state"] == "failed" and state()["status"] == "rejected" and state()["result"] is None)
+clean(); ea(T); got = answering("error\tprice_passed\t")
+ok("MT4 refuses", got["status"] == "rejected" and "通り過ぎた" in got["text"] and state()["status"] == "rejected")
+for name, kw, word in (("real account", {"mode": "real"}, "デモ口座ではない"), ("trading off", {"ready": "0"}, "自動売買がオフ"), ("price moved", {"bid": 1.2855, "ask": 1.2856}, "逆か近すぎる")):
+    clean(); ea(T, **kw); got = send(); ok("not sent: " + name, got["status"] == "rejected" and word in got["text"] and not sentto())
+clean(); ea(T - timedelta(minutes=5)); ok("not sent: old report", "報告が来ていない" in send()["text"] and not sentto())
+ea(T); ok("no market orders", "成行を使えない" in (clean(), send(entryType="market", target=1.265))[1]["text"] and not sentto())
+ok("too short", "15分より短い" in (clean(), send(expiresMinutes=10))[1]["text"] and not sentto())
+ok("weekend", o.weekend(datetime(2026, 12, 18, 19, 40, tzinfo=timezone.utc)) and not o.weekend(datetime(2026, 12, 18, 19, 0, tzinfo=timezone.utc)) and not o.weekend(datetime(2026, 12, 20, 22, 30, tzinfo=timezone.utc)))
+def go(*lines, at=T + timedelta(minutes=5), receipt=True):
+    clean(); ea(T); send(); name = state()["order_id"]
+    if receipt: answer("ok\t77")
+    else: [f.unlink() for f in (o.FOLDER / "commands").glob("*.txt")]
+    ea(at, *[line(**{"comment": name, **x}) for x in lines]); sync(at); return state()
+end = T + timedelta(minutes=4)
+ok("waiting in MT4", go({"kind": 2 + 1})["result"] == "waiting" and state()["lots"] == 0.5)
+ok("found without a receipt", go({"kind": 3}, receipt=False)["ticket"] == 77)
+ok("filled", go({"kind": 1})["result"] == "entered")
+got = go({"kind": 1, "live": False, "comment": "zj[sl]", "closed": end, "close": 1.2871, "money": -5200})
+ok("stopped, with the spread", got["result"] == "stop" and got["r"] == -1.05 and got["money"] == -5200 and got["state"] == "closed")
+ok("the candles do not decide a demo order", s.show_feedback("GBPUSD#", market=lambda x, d: chart5(FLAT, HIT, (1.284, 1.2809)))["text"].count("デモ注文 #77 0.5ロット 損益 -5,200") == 1 and state()["result"] == "stop")
+ok("target", go({"kind": 1, "live": False, "closed": end, "close": 1.281, "money": 9000})["result"] == "target" and state()["r"] == 2.0)
+ok("closed by hand", go({"kind": 1, "live": False, "closed": end, "close": 1.284, "money": 2000})["result"] == "closed" and state()["r"] == 0.5)
+ok("MT4 let it expire", go({"kind": 3, "live": False, "comment": "cancelled", "closed": end})["result"] == "expired" and state()["r"] is None)
+go({"kind": 3}, at=T + timedelta(minutes=61)); ok("past its time: cancel is asked once", [c[0] for c in sentto()] == ["cancel"] and (sync(T + timedelta(minutes=62)), len(sentto()))[1] == 1)
+ok("other people's orders are not mine", go({"kind": 1, "magic": 2602})["state"] == "placed")
+go({"kind": 1}); name = state()["order_id"]
+with s.database() as db: o.switch(db, "flat")
+def again(at, kind=1): ea(at, line(name, kind)); sync(at); return [c[0] for c in sentto()]
+ok("flat closes a filled order and stops new ones", again(T + timedelta(minutes=6)) == ["close"] and not o.enabled(s.database()))
+ok("asked once while waiting", again(T + timedelta(minutes=7)) == ["close"])
+answer("error\t136\tclose"); ok("refused by MT4: asked again", again(T + timedelta(minutes=8)) == ["close"])
+[f.unlink() for f in (o.FOLDER / "commands").glob("*.txt")]
+ok("command lost: asked again", again(T + timedelta(minutes=21)) == ["close"])
+answer("ok\t77"); ea(T + timedelta(minutes=22), line(name, 1, live=False, closed=T + timedelta(minutes=22), close=1.284)); sync(T + timedelta(minutes=22))
+ok("done when MT4 says so", state()["state"] == "closed" and not sentto())
+with s.database() as db: o.switch(db, "on")
+go({"kind": 3}); name = state()["order_id"]
+with s.database() as db: o.switch(db, "flat")
+ok("flat also removes a pending order", again(T + timedelta(minutes=6), 3) == ["close"])
+commands = o.FOLDER / "commands"; [f.unlink() for f in commands.glob("*")]; commands.rmdir()
+with s.database() as db: o.switch(db, "on"); o.switch(db, "flat")
+try: again(T + timedelta(minutes=7), 3); broke = False
+except OSError: broke = True
+commands.mkdir(); ok("a failing send does not undo the stop", broke and not o.enabled(s.database()) and again(T + timedelta(minutes=8), 3) == ["close"])
+with s.database() as db: o.switch(db, "on")
+ok("on ends it", not o.flattening(s.database()))
+with s.database() as db: o.switch(db, "off")
+clean()
+
+# ---- the daily look back
+asked = []
+def mind(trader, prompt, deadline, schema=None):
+    asked.append((trader, prompt)); return {"assessment": "評価 " + trader, "lessons": ["一", " ", "二", "三", "四"]}
+H = "振り返りの指示" * 40
+look = lambda **kw: s.review({"symbol": "GBPUSD#", "instructions": H, **kw}, ask=mind, market=closed_market, now=T + timedelta(hours=1))
+ok("a summary needs reviews", refused("no_reviews", look))
+ok("at most three lessons", look(trader="claude")["lessons"] == 3 and look(trader="codex")["lessons"] == 3)
+ok("it sees the plan and the records, not the other one", plan["id"] in asked[1][1] and "評価 claude" not in asked[1][1] and "market_data_stale" in asked[1][1])
+ok("the summary sees both", "まとめ" in look()["text"] and "評価 claude" in asked[2][1] and "評価 codex" in asked[2][1])
+ok("nothing new, nothing to review", "振り返りはありません" in look(trader="claude")["text"] and len(asked) == 3)
+ok("feedback shows the summary", "次に生かすこと" in s.show_feedback("GBPUSD#", market=closed_market)["text"] or datetime.now(timezone.utc) - T > timedelta(days=7))
+seen = []
+s.make({"symbol": "GBPUSD#", "trader": "claude", "instructions": "x" * 600}, ask=lambda t, p, d: seen.append(p) or PLAN, market=lambda x, d: CHART, now=T + timedelta(hours=2))
+ok("the next plan reads it", "前回の振り返り" in seen[0] and "1. 一" in seen[0])
+s.make({"symbol": "GBPUSD#", "trader": "claude", "instructions": "x" * 600}, ask=lambda t, p, d: seen.append(p) or PLAN, market=lambda x, d: CHART, now=T + timedelta(days=9))
+ok("an old one is not used", "前回の振り返り" not in seen[1])
 print(passed, "passed")
