@@ -15,6 +15,7 @@ RESULTS = {"waiting": "入る価格を待っている", "entered": "入った後
            "expired": "入らないまま期限切れ", "unknown": "足が残っておらず判定できない"}
 JST = timezone(timedelta(hours=9))
 LOCK = Lock()
+PIPS = {"GBPUSD#": 0.0001, "USDJPY#": 0.01, "GOLD#": 0.1}
 M5, H1 = timedelta(minutes=5), timedelta(hours=1)
 
 
@@ -98,6 +99,13 @@ def can_fill(signal):
     return -(-start // size) * size + size <= when(signal["expires"]).timestamp()
 
 
+def invalidated(plan, chart, price):
+    """Whether the plan's own end has come: by the price now, or by an H1 candle closed since the plan was made."""
+    limit, above = plan["plan"]["invalidation"]["price"], plan["plan"]["invalidation"]["when"] == "above"
+    closes = [b["close"] for b in chart["bars"]["H1"] if b.get("is_closed") and when(b["open_time"]) + H1 > when(plan["created"])]
+    return any(c > limit if above else c < limit for c in [price, *closes])
+
+
 def check(signal, plan, chart, price, undecided, decided, now):
     """The reasons this signal is refused (empty = accepted)."""
     bad, buy = [], signal["action"] == "buy"
@@ -118,9 +126,7 @@ def check(signal, plan, chart, price, undecided, decided, now):
         p = plan["plan"]
         if not any(z["side"] == signal["action"] and z["low"] - 1e-9 <= entry <= z["high"] + 1e-9 for z in p["zones"]):
             bad.append("入る価格が、方針の同じ向きの価格帯に入っていない")
-        limit, above = p["invalidation"]["price"], p["invalidation"]["when"] == "above"
-        closes = [b["close"] for b in chart["bars"]["H1"] if b.get("is_closed") and when(b["open_time"]) + H1 > when(plan["created"])]
-        if any(c > limit if above else c < limit for c in [price, *closes]):
+        if invalidated(plan, chart, price):
             bad.append("方針のやめる条件が成立している")
     if any(u["symbol"] == signal["symbol"] for u in undecided):
         bad.append("この銘柄には、まだ決着していないシグナルがある")
@@ -173,6 +179,38 @@ def receive(db, body, charts, price, plans, now):
         out.append(f"有効期限 {when(signal['expires']).astimezone(JST):%m/%d %H:%M}（日本時間）")
     out.append("**実際の注文は出していません。今は検査と記録だけです。**")
     return {"status": signal["status"], "id": signal["id"], "text": "\n".join(out)}
+
+
+def glance(db, chart, price, plans, now):
+    """A few lines that tell whether it is worth reading everything. How near is near enough is said in Dify's knowledge, not here."""
+    symbol, pip = chart["symbol"], PIPS[chart["symbol"]]
+    recent = [b for b in chart["bars"]["M5"] if when(b["open_time"]) + M5 > now - timedelta(minutes=30)]
+    low, high = min([price, *(b["low"] for b in recent)]), max([price, *(b["high"] for b in recent)])
+    out, near = [f"## {symbol} の価格チェック", f"今の価格 {price}（{when(chart['captured_at']).astimezone(JST):%m/%d %H:%M} 日本時間）。"
+                 f"直近30分の範囲 {low}〜{high}"], []
+    for plan in plans:
+        name, ended = {"claude": "Claude", "codex": "ChatGPT"}[plan["trader"]], invalidated(plan, chart, price)
+        out.append(f"### {name} の方針 `{plan['id']}`（{when(plan['expires']).astimezone(JST):%m/%d %H:%M} まで）")
+        if ended:
+            out.append("- **やめる条件が成立している。この方針では売買しない。**")
+        for z in plan["plan"]["zones"]:
+            away = max(z["low"] - price, price - z["high"], 0) / pip
+            if not ended:
+                near.append(round(away, 1))
+            out.append(f"- {'買い' if z['side'] == 'buy' else '売り'} {z['low']}〜{z['high']}："
+                       + ("**今、価格帯の中**" if away <= 1e-6 else f"あと {away:.1f} pips")
+                       + ("（直近30分に価格帯へ入った）" if away > 1e-6 and low <= z["high"] and high >= z["low"] else ""))
+        if not plan["plan"]["zones"]:
+            out.append("- 価格帯なし（様子見の方針）")
+    if not plans:
+        out.append("有効な方針は今ありません。売買しないこと。")
+    mine = db.execute("SELECT * FROM signals WHERE symbol=? AND result IN ('waiting','entered')", (symbol,)).fetchall()
+    out += [f"決着していないシグナル：{'買い' if r['action'] == 'buy' else '売り'} {r['entry']}（{RESULTS[r['result']]}）" for r in mine] \
+        or ["決着していないシグナル：なし"]
+    decided = [dict(d) for d in db.execute("SELECT * FROM signals WHERE r IS NOT NULL ORDER BY closed, created").fetchall()]
+    out += [f"**停止中：{why}**" for why in halted(decided, now)]
+    out.append(f"使える価格帯までの最短：{min(near):.1f} pips" if near else "使える価格帯：なし")
+    return {"text": "\n".join(out), "nearest": min(near) if near else None, "open": len(mine)}
 
 
 def feedback(db, symbol):

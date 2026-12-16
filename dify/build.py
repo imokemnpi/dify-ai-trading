@@ -2,6 +2,7 @@
 make-plan.yml "[claude・chatgpt] FX 方針づくり": both AIs make a new plan. show-plan.yml "[muse] FX 最新の方針": the saved plans, no AI is called.
 auto-plan.yml: the same as make-plan.yml, but Dify starts it by the clock, for one symbol.
 market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is only checked and written down.
+check.yml: a few lines, so that muse need not read everything each time.
 notes.yml: what muse reads first, the steps from the knowledge and the messages. reply.yml: what muse has to say.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
 import json, sys
@@ -184,6 +185,7 @@ write("show-plan.yml", "[muse] FX 最新の方針", "保存してある、まだ
       (("start", "fetch"), ("fetch", "latest"), ("latest", "end")))
 for file, name, text, icon, title, path in (
         ("market.yml", "[muse] FX 相場データ", "W1〜M5の足、21・75SMA、手描きラインを返す。AIは呼ばず、注文も出さない。", "📈", "相場データを読む", "/market"),
+        ("check.yml", "[muse] FX 価格チェック", "今の価格と、方針の価格帯までの距離だけを数行で返す。AIは呼ばず、注文も出さない。", "📏", "価格帯までの距離を調べる", "/check"),
         ("feedback.yml", "[muse] FX フィードバック", "記録したシグナルと、その後の値動きから計算した結果を返す。実際の注文の結果ではない。", "🔁", "記録と結果を読む", "/feedback")):
     write(file, name, text, icon, [START, call(340, title, "get", path, 115), *result(640, "結果")],
           (("start", "fetch"), ("fetch", "text"), ("text", "end")))

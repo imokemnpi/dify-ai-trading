@@ -7,6 +7,7 @@ POST /plan          {"symbol": "GBPUSD#", "trader": "claude"|"codex", "instructi
 GET  /plans/latest?symbol=GBPUSD%23
 GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}: record only
+GET  /check?symbol=GBPUSD%23       a few lines: how far the price is from the zones
 GET  /feedback?symbol=GBPUSD%23    the signals and what would have become of them
 GET  /notes                        the messages to muse (written only at home, see messages.py)
 POST /replies       {"kind": "report"|"idea"|"trouble", "text": "..."}: what muse has to say
@@ -315,6 +316,14 @@ def show_market(symbol, market=market, now=None):
             "captured_at": chart["captured_at"]}
 
 
+def show_check(symbol, market=market, now=None):
+    chart = with_m5(known(symbol), time.monotonic() + TOTAL_SECONDS, market)
+    now = now or datetime.now(timezone.utc)
+    with signals.LOCK, closing(database()) as db, db:
+        signals.settle(db, symbol, chart)
+        return signals.glance(db, chart, price(chart), latest(symbol, now)["plans"], now)
+
+
 def take_signal(body, market=market, now=None):
     symbol = known(body.get("symbol"))
     deadline = time.monotonic() + TOTAL_SECONDS
@@ -392,8 +401,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"status": "ok"})
         elif url.path == "/plans/latest":
             self.answer(lambda: latest(parse_qs(url.query).get("symbol", [""])[0]))
-        elif url.path in ("/market", "/feedback"):
-            work = show_market if url.path == "/market" else show_feedback
+        elif url.path in ("/market", "/feedback", "/check"):
+            work = {"/market": show_market, "/feedback": show_feedback, "/check": show_check}[url.path]
             self.answer(lambda: work(parse_qs(url.query).get("symbol", [""])[0]))
         elif url.path == "/notes":
             self.answer(show_notes)

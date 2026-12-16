@@ -195,6 +195,17 @@ ok("no M5: no new signal", refused("bars_missing", lambda: send(chart=no_m5(0, 0
 shown = s.show_market("GBPUSD#", market=lambda x, d: CHART | {"bars": {**CHART["bars"], "M5": CHART["bars"]["H1"]}}, now=NOW)
 ok("market data has M5", "### M5" in shown["text"] and shown["price"] == 1.28)
 ok("unknown symbol", refused("invalid_request", lambda: s.show_market("EURUSD")) and refused("invalid_request", lambda: s.show_feedback("")))
+clean()
+look = lambda *moves, at=T, **kw: s.show_check("GBPUSD#", market=lambda x, d: chart5(*moves, **kw), now=at)
+got = look(FLAT, FLAT)
+ok("far from the zone", got["nearest"] == 40 and got["open"] == 0 and "あと 40.0 pips" in got["text"] and "シグナル：なし" in got["text"])
+ok("it was in the zone a moment ago", "直近30分に価格帯へ入った" in look((1.2841, 1.28), FLAT)["text"])
+ok("the plan's end", "やめる条件が成立" in (got := look(FLAT, h1=[{**bar, "close": 1.291, "open_time": (T - timedelta(hours=1)).isoformat()}]))["text"] and got["nearest"] is None)
+ok("no plan left", "有効な方針は今ありません" in look(FLAT, at=T + timedelta(days=3))["text"])
+send(); ok("my own open signal", look(FLAT, FLAT)["open"] == 1)
+clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (1, 2, 3)]
+ok("a stopped day is said", "停止中" in look(FLAT)["text"])
+clean()
 import messages as m
 from contextlib import closing
 def said(work):
