@@ -1,0 +1,14 @@
+# FX-Analyzer: Dify's outgoing proxy can reach the plan relay (container fx-strategy), nothing else of FX-Analyzer.
+services:
+  nginx:
+    ports:
+      # Also for the home network (Main PC), asked for by the user on 2026-12-16. Plain HTTP: never forward it to the internet.
+      - "192.168.1.9:8088:80"
+  plugin_daemon:
+    ports: !reset []
+  ssrf_proxy:
+    networks:
+      - fx-strategy-net
+networks:
+  fx-strategy-net:
+    external: true
