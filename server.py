@@ -5,6 +5,9 @@ This program only fetches the market data, asks the AI, checks the shape of the 
 
 POST /plan          {"symbol": "GBPUSD#", "trader": "claude"|"codex", "instructions": "..."}
 GET  /plans/latest?symbol=GBPUSD%23
+GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
+POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}: record only
+GET  /feedback?symbol=GBPUSD%23    the signals and what would have become of them
 """
 import json
 import os
@@ -19,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
+
+import signals
 
 MARKET = os.environ.get("FX_MARKET_URL", "http://fx-market-data:8080")
 DB = Path(os.environ.get("FX_STRATEGY_DB", "/data/plans.sqlite3"))
@@ -108,10 +113,10 @@ def market(symbol, deadline):
     return chart
 
 
-def market_text(chart, now):
+def market_text(chart, now, frames=BARS):
     """The candles as small tables (oldest first) and the user's hand-drawn lines with their age."""
     out = [f"銘柄 {chart['symbol']} / 観測時刻（UTC） {chart['captured_at']} / 現在値 {price(chart)}"]
-    for frame, count in BARS.items():
+    for frame, count in frames.items():
         out += [f"\n### {frame}（古い順。時刻UTC,始値,高値,安値,終値,21SMA,75SMA。最後の行は形成中のことがある）"]
         for bar in reversed(chart["bars"][frame][:count]):
             cells = [bar["open_time"][:16]] + [f"{bar[k]:.5f}" if bar.get(k) is not None else "-"
@@ -243,6 +248,7 @@ def database():
     db.execute("""CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, symbol TEXT NOT NULL, trader TEXT NOT NULL,
         created TEXT NOT NULL, expires TEXT, price REAL NOT NULL, line_hours INTEGER, status TEXT NOT NULL,
         problems TEXT NOT NULL, plan TEXT NOT NULL, instructions TEXT NOT NULL)""")
+    signals.table(db)
     return db
 
 
@@ -285,6 +291,54 @@ def latest(symbol, now=None):
     return {"plans": [{**r, "text": readable(r)} for r in found]}
 
 
+def known(symbol):
+    if symbol not in SYMBOLS:
+        raise PlanError(400, "invalid_request", "symbol: " + " / ".join(SYMBOLS))
+    return symbol
+
+
+def show_market(symbol, market=market, now=None):
+    chart = market(known(symbol), time.monotonic() + TOTAL_SECONDS)
+    return {"text": market_text(chart, now or datetime.now(timezone.utc), {**BARS, "M5": 60}), "price": price(chart),
+            "captured_at": chart["captured_at"]}
+
+
+def take_signal(body, market=market, now=None):
+    symbol = known(body.get("symbol"))
+    deadline = time.monotonic() + TOTAL_SECONDS
+    chart = market(symbol, deadline)
+    now = now or datetime.now(timezone.utc)
+    with signals.LOCK, closing(database()) as db, db:
+        charts = {symbol: chart}
+        for row in db.execute("SELECT DISTINCT symbol FROM signals WHERE result IN ('waiting','entered')").fetchall():
+            if row["symbol"] not in charts:
+                try:
+                    charts[row["symbol"]] = market(row["symbol"], deadline)
+                except PlanError:
+                    charts[row["symbol"]] = None
+        result = signals.receive(db, body, charts, price(chart), latest(symbol, now)["plans"], now)
+    if "error" in result:
+        raise PlanError(400, "invalid_request", result["error"])
+    return result
+
+
+def show_feedback(symbol, market=market):
+    known(symbol)
+    with closing(database()) as db:
+        waiting = db.execute("SELECT 1 FROM signals WHERE symbol=? AND result IN ('waiting','entered')", (symbol,)).fetchone()
+    note = ""
+    if waiting:
+        try:
+            chart = market(symbol, time.monotonic() + TOTAL_SECONDS)
+            with signals.LOCK, closing(database()) as db, db:
+                signals.settle(db, symbol, chart)
+        except PlanError as error:  # e.g. the market is closed: show what is known
+            note = f"\n\n相場データを更新できなかったので、決着待ちの分は前回の判定のままです（{error.code}）。"
+    with closing(database()) as db:
+        result = signals.feedback(db, symbol)
+    return {**result, "text": result["text"] + note}
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, value):
         data = json.dumps(value, ensure_ascii=False).encode()
@@ -309,11 +363,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"status": "ok"})
         elif url.path == "/plans/latest":
             self.answer(lambda: latest(parse_qs(url.query).get("symbol", [""])[0]))
+        elif url.path in ("/market", "/feedback"):
+            work = show_market if url.path == "/market" else show_feedback
+            self.answer(lambda: work(parse_qs(url.query).get("symbol", [""])[0]))
         else:
             self.send(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path != "/plan":
+        if self.path not in ("/plan", "/signals"):
             return self.send(404, {"error": "not_found"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -324,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.send(400, {"error": "invalid_request"})
-        self.answer(lambda: make(body))
+        self.answer(lambda: (make if self.path == "/plan" else take_signal)(body))
 
 
 if __name__ == "__main__":

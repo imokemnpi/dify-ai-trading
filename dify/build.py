@@ -1,5 +1,6 @@
 """Write the Dify workflows. python -X utf8 build.py <knowledge id>
 make-plan.yml "[claude・chatgpt] FX 方針づくり": both AIs make a new plan. show-plan.yml "[muse] FX 最新の方針": the saved plans, no AI is called.
+market.yml, signal.yml and feedback.yml: the other things muse uses. A signal is only checked and written down.
 The method and the instructions are not in here: the workflow reads them from Dify's knowledge on every run."""
 import json, sys
 from pathlib import Path
@@ -90,6 +91,62 @@ show_nodes = [
 ]
 
 
+TEXT = '''import json
+
+def main(status: int, body: str) -> dict:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = {}
+    if status != 200:  # the agent has to see why, so this is an answer and not a failed run
+        return {"text": "できませんでした：" + str(data.get("error", status)) + "　" + str(data.get("detail", "")), "ok": 0}
+    return {"text": data["text"], "ok": 1}
+'''
+BODY = '''import json
+
+def main(symbol, action, planId, reason, entryType=None, entry=None, stop=None, target=None, expiresMinutes=None) -> dict:
+    return {"json": json.dumps({"symbol": symbol, "action": action, "entryType": entryType, "entry": entry, "stop": stop, "target": target,
+                                "expiresMinutes": expiresMinutes, "planId": planId, "reason": reason}, ensure_ascii=False)}
+'''
+
+
+def call(x, title, method, path, read, body=None):
+    return node("fetch", x, 300, type="http-request", title=title, method=method, url="http://fx-strategy:8090" + path,
+                authorization={"type": "no-auth", "config": None}, headers="Content-Type:application/json" if body else "",
+                params="" if body else "symbol:{{#start.symbol#}}",
+                body={"type": "raw-text", "data": [{"id": "b", "key": "", "type": "text", "value": body}]} if body else {"type": "none", "data": []},
+                timeout={"connect": 10, "read": read, "write": 20, "max_connect_timeout": 0, "max_read_timeout": 0, "max_write_timeout": 0},
+                retry_config={"retry_enabled": False, "max_retries": 1, "retry_interval": 1000}, variables=[])
+
+
+def result(x, title):
+    return [node("text", x, 300, type="code", title="読みやすくまとめる", code_language="python3", code=TEXT,
+                 variables=[{"variable": "status", "value_selector": ["fetch", "status_code"], "value_type": "number"},
+                            {"variable": "body", "value_selector": ["fetch", "body"], "value_type": "string"}],
+                 outputs={"text": {"type": "string", "children": None}, "ok": {"type": "number", "children": None}}),
+            node("end", x + 300, 300, type="end", title=title, outputs=[{"variable": v, "value_selector": ["text", v], "value_type": t}
+                                                                      for v, t in (("text", "string"), ("ok", "number"))])]
+
+
+def field(name, label, type, required=False, **more):
+    return {"variable": name, "label": label, "type": type, "required": required, "options": [], "default": "", "max_length": 48, **more}
+
+
+FIELDS = [START["data"]["variables"][0],
+          field("action", "買い・売り・見送り", "select", True, options=["buy", "sell", "skip"]),
+          # Dify refuses an empty choice, so "none" stands for it (a skip has no entry).
+          field("entryType", "入り方（成行・指値・逆指値。見送りは none）", "select", options=["none", "market", "limit", "stop"], default="none"),
+          field("entry", "入る価格（成行なら不要）", "number"), field("stop", "損切り", "number"), field("target", "利確", "number"),
+          field("expiresMinutes", "有効な時間（分。5〜1440）", "number"), field("planId", "使った方針の番号", "text-input", max_length=80),
+          field("reason", "理由", "paragraph", True, max_length=2000)]
+signal_nodes = [
+    node("start", 40, 300, type="start", title="シグナルを受け取る", variables=FIELDS),
+    node("body", 340, 300, type="code", title="送る形にする", code_language="python3", code=BODY,
+         variables=[{"variable": f["variable"], "value_selector": ["start", f["variable"]], "value_type": "number" if f["type"] == "number" else "string"}
+                    for f in FIELDS], outputs={"json": {"type": "string", "children": None}}),
+    call(640, "検査して記録する（注文は出さない）", "post", "/signals", 115, "{{#body.json#}}"), *result(940, "受付の結果")]
+
+
 def write(file, name, description, icon, nodes, links):
     kind = {n["id"]: n["data"]["type"] for n in nodes}
     edges = [{"id": a + "-" + b, "source": a, "sourceHandle": "source", "target": b, "targetHandle": "target", "type": "custom",
@@ -108,3 +165,10 @@ write("make-plan.yml", "[claude・chatgpt] FX 方針づくり", "ナレッジの
        ("claude", "show"), ("codex", "show"), ("show", "end")))
 write("show-plan.yml", "[muse] FX 最新の方針", "保存してある、まだ有効な方針を返す。AIは呼ばず、注文も出さない。", "📋", show_nodes,
       (("start", "fetch"), ("fetch", "latest"), ("latest", "end")))
+for file, name, text, icon, title, path in (
+        ("market.yml", "[muse] FX 相場データ", "W1〜M5の足、21・75SMA、手描きラインを返す。AIは呼ばず、注文も出さない。", "📈", "相場データを読む", "/market"),
+        ("feedback.yml", "[muse] FX フィードバック", "記録したシグナルと、その後の値動きから計算した結果を返す。実際の注文の結果ではない。", "🔁", "記録と結果を読む", "/feedback")):
+    write(file, name, text, icon, [START, call(340, title, "get", path, 115), *result(640, "結果")],
+          (("start", "fetch"), ("fetch", "text"), ("text", "end")))
+write("signal.yml", "[muse] FX トレード執行（記録だけ）", "ぜじの売買シグナルか見送りを検査して記録する。今は実際の注文を出さない。", "✍️", signal_nodes,
+      (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))

@@ -83,4 +83,101 @@ ok("waiting for the other AI has a limit", refused("timed_out", lambda: s.market
 s.COLLECT_LOCK.release()
 s.SNAPSHOT["at"], fresh[0] = None, "stale"
 ok("old data refused", refused("market_data_stale", lambda: s.market("GBPUSD#", soon())))
+
+# --- signals: record only ---
+import signals as g
+s.database().execute("select 1")
+with s.database() as db: db.execute("delete from plans")
+T = datetime(2026, 12, 16, 9, tzinfo=timezone.utc)
+def bars5(*moves, start=T - timedelta(minutes=10)):
+    return [dict(open_time=(start + timedelta(minutes=5 * i)).isoformat().replace("+00:00", "Z"), open=1.28, close=1.28, high=h, low=l, is_closed=True)
+            for i, (h, l) in enumerate(moves)]
+def chart5(*moves, seen=None, close=1.28, h1=None):
+    bars = bars5(*moves)
+    return {**CHART, "captured_at": (seen or T).isoformat(), "bars": {**CHART["bars"], "M15": [{**bar, "close": close}], "M5": bars[::-1], "H1": h1 or [bar]}}
+FLAT = (1.2805, 1.2795)
+plan = run(PLAN, T - timedelta(minutes=1))  # sell 1.284-1.286, stops above 1.29
+GOOD = {"symbol": "GBPUSD#", "action": "sell", "entryType": "limit", "entry": 1.285, "stop": 1.287, "target": 1.281, "expiresMinutes": 60,
+        "planId": plan["id"], "reason": "戻り売りの形を確認"}
+send = lambda at=T, chart=None, **kw: s.take_signal({**GOOD, **kw}, market=lambda x, d: chart or chart5(FLAT, FLAT), now=at)
+def clean():
+    with s.database() as db: db.execute("delete from signals")
+def put(r, closed, symbol="GBPUSD#", result="stop"):
+    with s.database() as db:
+        db.execute("insert into signals values(?,?,?,'sell','limit',1,1,1,?,'','x',1,'accepted','[]',?,?,?)",
+                   (f"x{db.execute('select count(*) from signals').fetchone()[0]}", closed, symbol, closed, result, r, closed))
+got = send()
+ok("accepted, and says no order was sent", got["status"] == "accepted" and "実際の注文は出していません" in got["text"])
+ok("one per symbol", "まだ決着していない" in send(T + timedelta(seconds=1))["text"])
+clean()
+for name, kw, word in (("zone", {"entry": 1.283}, "価格帯"), ("order", {"stop": 1.28}, "並び"), ("ratio", {"target": 1.2845}, "1.5倍"),
+                       ("plan", {"planId": "P1"}, "方針が見つからない"), ("side", {"action": "buy", "stop": 1.283, "target": 1.289}, "価格帯"),
+                       ("wrong side of the price", {"entryType": "stop"}, "逆の側"), ("market outside the zone", {"entryType": "market", "target": 1.265}, "価格帯")):
+    got = send(**kw); ok("refused: " + name, got["status"] == "rejected" and word in got["text"])
+ok("invalidated by price", "やめる条件" in send(chart=chart5(FLAT, FLAT, close=1.291))["text"])
+ok("invalidated by a closed H1 candle", "やめる条件" in send(chart=chart5(FLAT, FLAT, h1=[{**bar, "close": 1.291, "open_time": T.isoformat()}]))["text"])
+ok("an H1 close from before the plan does not count", send(chart=chart5(FLAT, FLAT, h1=[{**bar, "close": 1.291}]))["status"] == "accepted")
+clean()
+for name, kw in (("action", {"action": "hold"}), ("text price", {"entry": "1.285"}), ("nan", {"stop": float("nan")}), ("minutes", {"expiresMinutes": 1}), ("reason", {"reason": ""})):
+    ok("bad request: " + name, refused("invalid_request", lambda: send(**kw)))
+ok("skip needs no prices", send(action="skip", entry=None, stop=None, target=None, entryType=None, expiresMinutes=None)["status"] == "skipped")
+ok("bad requests leave nothing", s.database().execute("select count(*) from signals").fetchone()[0] == 1)
+def other(symbol, action="sell", entry=1.285, stop=1.287, target=1.281, at=T - timedelta(minutes=10)):
+    with s.database() as db:
+        db.execute("insert into signals values(?,?,?,?,'limit',?,?,?,?,'','x',1,'accepted','[]','waiting',null,null)",
+                   (symbol, at.isoformat(), symbol, action, entry, stop, target, (T + timedelta(hours=5)).isoformat()))
+clean(); other("GOLD#"); other("USDJPY#")
+ok("two in all", "全体で2つ" in send()["text"])
+clean(); other("GOLD#"); other("USDJPY#")
+hits = lambda x, d: chart5(FLAT, FLAT) if x == "GBPUSD#" else chart5((1.2852, 1.284), (1.2871, 1.284))
+ok("other symbols are settled first", s.take_signal(GOOD, market=hits, now=T)["status"] == "accepted"
+   and s.database().execute("select count(*) from signals where result='stop'").fetchone()[0] == 2)
+clean(); other("GOLD#"); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (1, 2)]
+ok("a loss found on another symbol stops the day", "3連敗" in s.take_signal(GOOD, market=hits, now=T)["text"])
+def no_gold(x, d):
+    if x == "GOLD#": raise s.PlanError(503, "market_data_stale")
+    return chart5(FLAT, FLAT)
+clean(); other("GOLD#")
+got = s.take_signal(GOOD, market=no_gold, now=T)
+ok("another symbol cannot be read", got["status"] == "rejected" and "GOLD#" in got["text"])
+clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (1, 2, 3)]
+got = send()["text"]; ok("three losses and -3R stop the day", "3連敗" in got and "-3R" in got)
+clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (20, 21, 22)]
+ok("the next day it goes on", send()["status"] == "accepted")
+clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (2, 3, 4)]; put(2.0, (T - timedelta(hours=1)).isoformat(), result="target")
+ok("a later win does not lift the stop", "3連敗" in send()["text"])
+ok("the H1 candle in which the plan was made counts once closed", "やめる条件" in send(chart=chart5(FLAT, FLAT,
+   h1=[{**bar, "close": 1.291, "open_time": (T - timedelta(hours=1)).isoformat()}]))["text"])
+sig = {"created": T.isoformat(), "expires": (T + timedelta(minutes=60)).isoformat(), "action": "sell", "entry_type": "limit", "entry": 1.285, "stop": 1.287, "target": 1.281}
+result = lambda *m, seen=T, **kw: g.outcome({**sig, **kw}, bars5(FLAT, FLAT, *m), seen)
+HIT = (1.2852, 1.284)
+ok("waiting", result(FLAT)[0] == "waiting")
+ok("entered", result(HIT)[0] == "entered")
+ok("target", result(HIT, (1.284, 1.2809))[:2] == ("target", 2.0))
+ok("stop", result(HIT, (1.2871, 1.285))[:2] == ("stop", -1.0))
+ok("both in one candle is the stop", result(HIT, (1.2871, 1.2809))[0] == "stop")
+ok("target in the candle of the entry does not count", result((1.2852, 1.2809))[0] == "entered")
+ok("expired", result(*[FLAT] * 12, HIT, seen=T + timedelta(minutes=64))[0] == "expired" and result(FLAT, seen=T + timedelta(hours=2))[0] == "expired")
+forming = bars5(FLAT, FLAT, HIT, (1.284, 1.2809)); forming[-1]["is_closed"] = False
+ok("a target in an open candle is not final", g.outcome(sig, forming, T)[0] == "entered")
+ok("a candle running past the expiry cannot fill", result(HIT, expires=(T + timedelta(minutes=2)).isoformat(), seen=T + timedelta(minutes=6))[0] == "expired")
+last = bars5(FLAT, FLAT, HIT); last[-1]["is_closed"] = False
+ok("the last candle before the expiry is waited for", g.outcome({**sig, "expires": (T + timedelta(minutes=5)).isoformat()}, last, T + timedelta(minutes=5))[0] == "waiting")
+ok("older candles do not count", g.outcome(sig, bars5(HIT, HIT, FLAT), T)[0] == "waiting")
+ok("candles gone", g.outcome(sig, bars5(FLAT, start=T + timedelta(minutes=5)), T)[0] == "unknown")
+buy = dict(action="buy", entry=1.275, stop=1.273, target=1.279)
+ok("buy limit", result((1.276, 1.2749), (1.2791, 1.276), **buy)[0] == "target")
+ok("buy stop order", result((1.2861, 1.285), (1.291, 1.286), action="buy", entry_type="stop", entry=1.286, stop=1.284, target=1.29)[0] == "target")
+ok("market order is in at once", result((1.284, 1.2809), entry_type="market")[0] == "target")
+clean(); send()
+later = lambda x, d: chart5(FLAT, FLAT, HIT, (1.284, 1.2809))
+got = s.show_feedback("GBPUSD#", market=later)
+ok("feedback shows the result", got["decided"] == 1 and "+2.00R" in got["text"] and "振り返りで見る点" in got["text"])
+def closed_market(x, d): raise s.PlanError(503, "market_data_stale")
+ok("a decided result stays", s.show_feedback("GBPUSD#", market=closed_market)["decided"] == 1)
+send(T + timedelta(minutes=20))
+ok("feedback without new prices", "更新できなかった" in s.show_feedback("GBPUSD#", market=closed_market)["text"])
+shown = s.show_market("GBPUSD#", market=lambda x, d: CHART | {"bars": {**CHART["bars"], "M5": CHART["bars"]["H1"]}}, now=NOW)
+ok("market data has M5", "### M5" in shown["text"] and shown["price"] == 1.28)
+ok("unknown symbol", refused("invalid_request", lambda: s.show_market("EURUSD")) and refused("invalid_request", lambda: s.show_feedback("")))
 print(passed, "passed")

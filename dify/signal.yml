@@ -1,0 +1,459 @@
+{
+ "app": {
+  "name": "[muse] FX トレード執行（記録だけ）",
+  "description": "ぜじの売買シグナルか見送りを検査して記録する。今は実際の注文を出さない。",
+  "icon": "✍️",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "start",
+      "title": "シグナルを受け取る",
+      "variables": [
+       {
+        "variable": "symbol",
+        "label": "銘柄",
+        "type": "select",
+        "required": true,
+        "options": [
+         "GBPUSD#",
+         "USDJPY#",
+         "GOLD#"
+        ],
+        "default": "GBPUSD#",
+        "max_length": 48
+       },
+       {
+        "variable": "action",
+        "label": "買い・売り・見送り",
+        "type": "select",
+        "required": true,
+        "options": [
+         "buy",
+         "sell",
+         "skip"
+        ],
+        "default": "",
+        "max_length": 48
+       },
+       {
+        "variable": "entryType",
+        "label": "入り方（成行・指値・逆指値。見送りは none）",
+        "type": "select",
+        "required": false,
+        "options": [
+         "none",
+         "market",
+         "limit",
+         "stop"
+        ],
+        "default": "none",
+        "max_length": 48
+       },
+       {
+        "variable": "entry",
+        "label": "入る価格（成行なら不要）",
+        "type": "number",
+        "required": false,
+        "options": [],
+        "default": "",
+        "max_length": 48
+       },
+       {
+        "variable": "stop",
+        "label": "損切り",
+        "type": "number",
+        "required": false,
+        "options": [],
+        "default": "",
+        "max_length": 48
+       },
+       {
+        "variable": "target",
+        "label": "利確",
+        "type": "number",
+        "required": false,
+        "options": [],
+        "default": "",
+        "max_length": 48
+       },
+       {
+        "variable": "expiresMinutes",
+        "label": "有効な時間（分。5〜1440）",
+        "type": "number",
+        "required": false,
+        "options": [],
+        "default": "",
+        "max_length": 48
+       },
+       {
+        "variable": "planId",
+        "label": "使った方針の番号",
+        "type": "text-input",
+        "required": false,
+        "options": [],
+        "default": "",
+        "max_length": 80
+       },
+       {
+        "variable": "reason",
+        "label": "理由",
+        "type": "paragraph",
+        "required": true,
+        "options": [],
+        "default": "",
+        "max_length": 2000
+       }
+      ]
+     }
+    },
+    {
+     "id": "body",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "送る形にする",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(symbol, action, planId, reason, entryType=None, entry=None, stop=None, target=None, expiresMinutes=None) -> dict:\n    return {\"json\": json.dumps({\"symbol\": symbol, \"action\": action, \"entryType\": entryType, \"entry\": entry, \"stop\": stop, \"target\": target,\n                                \"expiresMinutes\": expiresMinutes, \"planId\": planId, \"reason\": reason}, ensure_ascii=False)}\n",
+      "variables": [
+       {
+        "variable": "symbol",
+        "value_selector": [
+         "start",
+         "symbol"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "action",
+        "value_selector": [
+         "start",
+         "action"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "entryType",
+        "value_selector": [
+         "start",
+         "entryType"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "entry",
+        "value_selector": [
+         "start",
+         "entry"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "stop",
+        "value_selector": [
+         "start",
+         "stop"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "target",
+        "value_selector": [
+         "start",
+         "target"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "expiresMinutes",
+        "value_selector": [
+         "start",
+         "expiresMinutes"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "planId",
+        "value_selector": [
+         "start",
+         "planId"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "reason",
+        "value_selector": [
+         "start",
+         "reason"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "json": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "fetch",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "検査して記録する（注文は出さない）",
+      "method": "post",
+      "url": "http://fx-strategy:8090/signals",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#body.json#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 115,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "text",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "読みやすくまとめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(status: int, body: str) -> dict:\n    try:\n        data = json.loads(body)\n    except ValueError:\n        data = {}\n    if status != 200:  # the agent has to see why, so this is an answer and not a failed run\n        return {\"text\": \"できませんでした：\" + str(data.get(\"error\", status)) + \"　\" + str(data.get(\"detail\", \"\")), \"ok\": 0}\n    return {\"text\": data[\"text\"], \"ok\": 1}\n",
+      "variables": [
+       {
+        "variable": "status",
+        "value_selector": [
+         "fetch",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "fetch",
+         "body"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "ok": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "受付の結果",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "text",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "ok",
+        "value_selector": [
+         "text",
+         "ok"
+        ],
+        "value_type": "number"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-body",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "body",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "start",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "body-fetch",
+     "source": "body",
+     "sourceHandle": "source",
+     "target": "fetch",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "fetch-text",
+     "source": "fetch",
+     "sourceHandle": "source",
+     "target": "text",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "text-end",
+     "source": "text",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}
