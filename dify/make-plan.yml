@@ -1,6 +1,6 @@
 {
  "app": {
-  "name": "FX 方針づくり",
+  "name": "[claude・chatgpt] FX 方針づくり",
   "description": "ナレッジの指示書を読み、ClaudeとChatGPTが相場の方針を1つずつ作る。注文は出さない。",
   "icon": "🧭",
   "icon_background": "#E4F7F1",

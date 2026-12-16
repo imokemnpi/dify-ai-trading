@@ -1,0 +1,260 @@
+{
+ "app": {
+  "name": "[muse] FX 最新の方針",
+  "description": "保存してある、まだ有効な方針を返す。AIは呼ばず、注文も出さない。",
+  "icon": "📋",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "start",
+      "title": "はじめ（銘柄を選ぶ）",
+      "variables": [
+       {
+        "variable": "symbol",
+        "label": "銘柄",
+        "type": "select",
+        "required": true,
+        "options": [
+         "GBPUSD#",
+         "USDJPY#",
+         "GOLD#"
+        ],
+        "default": "GBPUSD#",
+        "max_length": 48
+       }
+      ]
+     }
+    },
+    {
+     "id": "fetch",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "保存してある方針を読む",
+      "method": "get",
+      "url": "http://fx-strategy:8090/plans/latest",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "",
+      "params": "symbol:{{#start.symbol#}}",
+      "body": {
+       "type": "none",
+       "data": []
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 30,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "latest",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "読みやすくまとめる",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(status: int, body: str, symbol: str) -> dict:\n    if status != 200:\n        raise ValueError(\"方針サービスが答えませんでした：\" + str(status))\n    plans = json.loads(body)[\"plans\"]\n    if not plans:\n        return {\"text\": symbol + \" の有効な方針は今ありません（未作成か期限切れ）。古い方針で売買しないこと。\", \"found\": 0}\n    return {\"text\": \"\\n\\n---\\n\\n\".join(p[\"text\"] for p in plans), \"found\": len(plans)}\n",
+      "variables": [
+       {
+        "variable": "status",
+        "value_selector": [
+         "fetch",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "fetch",
+         "body"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "symbol",
+        "value_selector": [
+         "start",
+         "symbol"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "found": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "今の方針",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "latest",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "found",
+        "value_selector": [
+         "latest",
+         "found"
+        ],
+        "value_type": "number"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-fetch",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "fetch",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "start",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "fetch-latest",
+     "source": "fetch",
+     "sourceHandle": "source",
+     "target": "latest",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "latest-end",
+     "source": "latest",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}
