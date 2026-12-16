@@ -22,14 +22,22 @@ MAGICS = {"claude": 2601, "codex": 2602}
 RISK = 0.005  # of the balance, for one order
 MIN_MINUTES = 15  # MT4's own expiry needs more than 11
 REPORT_AGE, NO_ANSWER = timedelta(minutes=2), timedelta(minutes=12)  # the EA drops a command after 10 minutes
+JST = timezone(timedelta(hours=9))
 OPEN = "('sent','placed','filled')"
 WHY = {"price_passed": "送る間に価格が通り過ぎた", "too_close_to_price": "今の価格に近すぎる", "stale_command": "MT4が受け取るのが遅すぎた",
+       "stop_not_tighter": "SLは損失が減る方向にだけ動かせる", "not_filled": "まだ約定していない",
        "risk_too_small": "損切りが遠すぎて、最小ロットでも損失の上限を超える", "stop_on_wrong_side": "損切りの向きが逆"}
 
 
 def table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS orders(signal_id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, magic INTEGER NOT NULL,
         sent TEXT NOT NULL, state TEXT NOT NULL, ticket INTEGER, lots REAL, fill REAL, exit REAL, money REAL, error TEXT, asked TEXT)""")
+    have = {c[1] for c in db.execute("PRAGMA table_info(orders)").fetchall()}
+    for name in ("sl", "best", "kept"):  # the stop now, the best R so far, and R if nobody had touched the trade
+        if name not in have:
+            db.execute(f"ALTER TABLE orders ADD COLUMN {name} REAL")
+    db.execute("""CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, signal_id TEXT NOT NULL, kind TEXT NOT NULL,
+        old REAL, new REAL, price REAL, r REAL, reason TEXT NOT NULL, status TEXT NOT NULL, error TEXT)""")
     db.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
 
@@ -65,12 +73,12 @@ def report():
         out = {"symbols": {}, "orders": []}
         for c in (line.split("\t") for line in lines):
             if c[0] == "account":
-                out.update(mode=c[1], currency=c[2], balance=float(c[3]), at=utc(c[5]), ready=c[8:10] == ["1", "1"])
+                out.update(mode=c[1], currency=c[2], balance=float(c[3]), at=utc(c[5]), version=float(c[7]), ready=c[8:10] == ["1", "1"])
             elif c[0] == "symbol":
-                out["symbols"][c[1]] = {"bid": float(c[2]), "ask": float(c[3]), "gap": float(c[4]) * float(c[6])}
+                out["symbols"][c[1]] = {"bid": float(c[2]), "ask": float(c[3]), "gap": float(c[4]) * float(c[6]), "digits": int(c[5])}
             elif c[0] == "order":
                 out["orders"].append({"live": c[1] == "live", "ticket": int(c[2]), "magic": int(c[3]), "comment": c[4], "type": int(c[5]),
-                                      "lots": float(c[7]), "open": float(c[8]), "closed": utc(c[12]), "close": float(c[13]),
+                                      "lots": float(c[7]), "open": float(c[8]), "sl": float(c[9]), "closed": utc(c[12]), "close": float(c[13]),
                                       "money": round(sum(map(float, c[14:17])), 2)})
         return out if out.get("at") else None
     except (OSError, ValueError, IndexError):
@@ -152,7 +160,39 @@ def receipts(db):
                 fail(db, row, WHY.get(code, "エラー " + code))
         elif row and cells[0] == "error":  # a cancel or close that did not work: the next round asks again
             db.execute("UPDATE orders SET asked=NULL, error=? WHERE order_id=?", (" ".join(cells[1:])[:200], order))
+        if row and verb in ("modify", "close"):
+            code = cells[1] if len(cells) > 1 else ""
+            answered(db, row["signal_id"], verb, None if cells[0] == "ok" else "もう決着していた" if cells[0] == "gone" else WHY.get(code, "エラー " + code))
         path.unlink(missing_ok=True)
+
+
+def answered(db, signal_id, kind, why=None):
+    """The end of a wish of muse to move a stop or to close."""
+    db.execute("UPDATE moves SET status=?, error=? WHERE signal_id=? AND kind=? AND status='sent'", ("failed" if why else "done", why, signal_id, kind))
+
+
+def follow(db, row, ticket, now):
+    """What MT4 shows decides about wishes whose receipt was lost."""
+    for move in db.execute("SELECT * FROM moves WHERE signal_id=? AND status='sent'", (row["signal_id"],)).fetchall():
+        if move["kind"] == "modify" and abs(ticket["sl"] - move["new"]) < 1e-6:
+            answered(db, row["signal_id"], "modify")
+        elif not ticket["live"]:
+            own = move["kind"] == "close" and "[" not in ticket["comment"]
+            answered(db, row["signal_id"], move["kind"], None if own else "その前に決着した")
+        elif now - datetime.fromisoformat(move["created"]) > NO_ANSWER:
+            answered(db, row["signal_id"], move["kind"], "返事がなかった")
+
+
+def story(db, signal_id):
+    """What muse changed on this trade, one line each, and what would have been without it."""
+    rows, out = db.execute("SELECT * FROM moves WHERE signal_id=? AND status='done' ORDER BY id", (signal_id,)).fetchall(), []
+    for m in rows:
+        what = f"SLを {m['old']} → {m['new']}" if m["kind"] == "modify" else "途中で決済"
+        out.append(f"  - {datetime.fromisoformat(m['created']).astimezone(JST):%m/%d %H:%M} {what}（その時 {m['r']:+.2f}R）。理由：{m['reason']}")
+    trade = db.execute("SELECT o.kept, s.r FROM orders o JOIN signals s ON s.id=o.signal_id WHERE o.signal_id=?", (signal_id,)).fetchone()
+    if rows and trade["r"] is not None:
+        out.append("  - 何もしなかった場合：" + (f"{trade['kept']:+.2f}R（5分足からの計算。実際は {trade['r']:+.2f}R）" if trade["kept"] is not None else "まだ決まっていない"))
+    return out
 
 
 def ask_out(db, row, now, verb="cancel"):
@@ -179,8 +219,10 @@ def sync(db, now):
             if row["state"] == "sent" and now - datetime.fromisoformat(row["sent"]) > NO_ANSWER:
                 fail(db, row, "返事がなかった")
             continue
+        follow(db, row, ticket, now)
         ended = (ticket["closed"] or now).isoformat()
         state, result, r, closed, fill, left, money = "placed", "waiting", None, None, None, None, None
+        sl, best = ticket["sl"] or row["sl"], row["best"]
         if ticket["type"] > 1:  # a pending order
             if not ticket["live"]:
                 state, result, closed = "gone", "expired", ended
@@ -188,15 +230,21 @@ def sync(db, now):
                 ask_out(db, row, now)  # MT4's own expiry comes first; this is for when the broker refused one
         elif ticket["live"]:
             state, result, fill = "filled", "entered", ticket["open"]
+            ahead = (ticket["close"] - fill) * (1 if row["action"] == "buy" else -1) / (abs(fill - row["stop"]) or abs(row["entry"] - row["stop"]))
+            best = max(best or 0, round(ahead, 3))
         else:
             width = abs(row["entry"] - row["stop"])
             near = lambda level: abs(ticket["close"] - level) <= 0.05 * width
             state, closed, fill, left, money = "closed", ended, ticket["open"], ticket["close"], ticket["money"]
-            result = ("stop" if "[sl]" in ticket["comment"] or near(row["stop"]) else
-                      "target" if "[tp]" in ticket["comment"] or near(row["target"]) else "closed")
+            moved = bool(sl) and abs(sl - row["stop"]) > 0.02 * width
+            asked = db.execute("SELECT 1 FROM moves WHERE signal_id=? AND kind='close' AND status='done'", (row["signal_id"],)).fetchone()
+            if "[sl]" in ticket["comment"] or not asked and "[tp]" not in ticket["comment"] and near(sl if moved else row["stop"]):
+                result = "trail" if moved else "stop"
+            else:
+                result = "target" if "[tp]" in ticket["comment"] or not asked and near(row["target"]) else "closed"
             r = round((left - fill) * (1 if row["action"] == "buy" else -1) / (abs(fill - row["stop"]) or width), 2)
-        db.execute("UPDATE orders SET state=?, ticket=?, lots=?, fill=?, exit=?, money=? WHERE signal_id=?",
-                   (state, ticket["ticket"], ticket["lots"], fill, left, money, row["signal_id"]))
+        db.execute("UPDATE orders SET state=?, ticket=?, lots=?, fill=?, exit=?, money=?, sl=?, best=? WHERE signal_id=?",
+                   (state, ticket["ticket"], ticket["lots"], fill, left, money, sl, best, row["signal_id"]))
         db.execute("UPDATE signals SET result=?, r=?, closed=? WHERE id=?", (result, r, closed, row["signal_id"]))
         if flat and state in ("placed", "filled"):
             ask_out(db, row, now, "close")

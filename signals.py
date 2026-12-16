@@ -16,7 +16,7 @@ MIN_RATIO, MAX_OPEN, MAX_LOSSES, MAX_DAY_R, MAX_MINUTES = 1.5, 2, 3, -3.0, 24 * 
 OPEN = ("waiting", "entered")
 RESULTS = {"waiting": "入る価格を待っている", "entered": "入った後、決着待ち", "target": "利確に届いた", "stop": "損切りに届いた",
            "expired": "入らないまま期限切れ", "unknown": "足が残っておらず判定できない",
-           "closed": "途中で決済した"}
+           "closed": "途中で決済した", "trail": "動かしたSLで決済した"}
 JST = timezone(timedelta(hours=9))
 LOCK = Lock()
 NAMES = {"claude": "Claude", "codex": "ChatGPT"}
@@ -252,7 +252,7 @@ def feedback(db, symbol):
         if order:
             line += (f"　デモ注文 #{order['ticket']}" + (f" {order['lots']}ロット" if order["lots"] else "")
                      + (f" 損益 {order['money']:+,.0f}" if order["money"] is not None else ""))
-        out += [line, f"  - 理由：{r['reason']}"]
+        out += [line, f"  - 理由：{r['reason']}", *(orders.story(db, r["id"]) if order else [])]
         plan = db.execute("SELECT plan FROM plans WHERE id=?", (r["plan_id"],)).fetchone()
         if plan:
             out.append(f"  - 方針 `{r['plan_id']}` の振り返りで見る点：{json.loads(plan['plan'])['reviewPoint']}")

@@ -232,6 +232,23 @@ for file, name, text, icon, title, path in (
 write("signal.yml", "[muse] FX トレード執行（デモ口座）", "ぜじの売買シグナルを検査し、通ったものをMT4のデモ口座に注文する。見送りは記録だけ。", "✍️", signal_nodes,
       (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))
 
+POSITION = '''import json
+
+def main(action, signalId=None, stop=None, reason=None) -> dict:
+    return {"json": json.dumps({"action": action, "signalId": signalId, "stop": stop, "reason": reason}, ensure_ascii=False)}
+'''
+HELD = [field("action", "見る・SLを動かす・途中で決済（そのまま持つなら show だけ）", "select", True, options=["show", "move", "close"], default="show"),
+        field("signalId", "ポジションの番号（show で出る S から始まるもの）", "text-input", max_length=80),
+        field("stop", "新しいSLの価格（move の時だけ）", "number"),
+        field("reason", "理由（move と close では必須）", "paragraph", max_length=2000)]
+write("positions.yml", "[muse] FX 保有ポジションの見直し", "持っているポジションの損益と今のSLを見る。決まりの中でSLを動かすか、途中で決済する。デモ口座だけ。", "🛡️", [
+    node("start", 40, 300, type="start", title="はじめ", variables=HELD),
+    node("body", 340, 300, type="code", title="送る形にする", code_language="python3", code=POSITION,
+         variables=[{"variable": f["variable"], "value_selector": ["start", f["variable"]], "value_type": "number" if f["type"] == "number" else "string"}
+                    for f in HELD], outputs={"json": {"type": "string", "children": None}}),
+    call(640, "決まりを確かめて、MT4に伝える", "post", "/positions", 115, "{{#body.json#}}"), *result(940, "ポジションの状態")],
+      (("start", "body"), ("body", "fetch"), ("fetch", "text"), ("text", "end")))
+
 NOTES = '''import json
 
 def main(found: list, status: int, body: str) -> dict:

@@ -6,6 +6,8 @@ results drops out. How to judge is NOT here: it lives in Dify's knowledge 「FX 
 import json
 from datetime import datetime, timedelta, timezone
 
+import orders
+
 JST = timezone(timedelta(hours=9))
 TRADES, PROPOSALS, MOST = 10, 4, 10  # trades for a meeting, new rules from each AI, rules in use
 SAME = timedelta(hours=2)  # what was said longer ago belongs to a meeting that did not finish
@@ -97,13 +99,17 @@ def material(db):
         out.append(f"- {name}：{tally(rows)}")
         for label, key, values in (("", "symbol", {r["symbol"]: r["symbol"] for r in rows}), ("の方針", "trader", NAMES), ("", "action", {"buy": "買い", "sell": "売り"}), ("", "entry_type", {"limit": "指値", "stop": "逆指値"})):
             out += [f"  - {shown}{label}：{tally(part)}" for value, shown in values.items() if (part := [r for r in rows if r[key] == value])]
-    ends = {"stop": "損切り", "target": "利確", "closed": "途中で決済"}
+    touched = db.execute("SELECT s.r, o.kept FROM orders o JOIN signals s ON s.id=o.signal_id WHERE o.kept IS NOT NULL AND s.r IS NOT NULL").fetchall()
+    if touched:
+        out.append(f"- SLを動かしたか途中で決済した売買（これまで全部）：{len(touched)}件、実際の合計 {sum(t['r'] for t in touched):+.2f}R、"
+                   f"何もしなかった場合の合計 {sum(t['kept'] for t in touched):+.2f}R")
+    ends = {"stop": "損切り", "target": "利確", "closed": "途中で決済", "trail": "動かしたSLで決済"}
     out.append("\n# 今回の売買（古い順）")
     for r in new[-40:]:
         zones = [z for z in json.loads(r["plan"])["zones"] if z["side"] == r["action"]]
         at = datetime.fromisoformat(r["created"]).astimezone(JST)
         out += [f"- {at:%m/%d %H:%M} {r['symbol']} {'買い' if r['action'] == 'buy' else '売り'} {r['entry']}（損切り {r['stop']}／利確 {r['target']}）"
-                f"→ {ends.get(r['result'], r['result'])} {r['r']:+.2f}R　{NAMES[r['trader']]}の方針", f"  - 執行役の理由：{r['reason']}"]
+                f"→ {ends.get(r['result'], r['result'])} {r['r']:+.2f}R　{NAMES[r['trader']]}の方針", f"  - 執行役の理由：{r['reason']}", *orders.story(db, r["id"])]
         out += [f"  - 方針の入る条件：{z['trigger']}" for z in zones]
     rows = db.execute("SELECT * FROM reviews WHERE author='summary' AND created>? ORDER BY id DESC LIMIT 30", (start,)).fetchall()
     out.append("\n# 毎日の振り返りの「次に生かすこと」（まだ確かめていない仮説）")

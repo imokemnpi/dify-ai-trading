@@ -42,12 +42,15 @@ def collect(db, charts, symbols, now):
     monday = week(now)
     start, end = (t.astimezone(timezone.utc).isoformat() for t in (monday, monday + timedelta(days=7)))
     within = lambda table, order="created": db.execute(f"SELECT * FROM {table} WHERE created>=? AND created<? ORDER BY {order}", (start, end)).fetchall()
-    signals = db.execute("""SELECT s.*, p.trader, o.ticket, o.lots, o.fill, o.exit, o.money, o.state AS order_state FROM signals s
+    signals = db.execute("""SELECT s.*, p.trader, o.ticket, o.lots, o.fill, o.exit, o.money, o.sl, o.kept, o.state AS order_state FROM signals s
         LEFT JOIN plans p ON p.id=s.plan_id LEFT JOIN orders o ON o.signal_id=s.id
         WHERE (s.created>=? AND s.created<?) OR (s.closed>=? AND s.closed<?) OR s.result IN ('waiting','entered') ORDER BY s.created""",
                          (start, end, start, end)).fetchall()
     done = db.execute("""SELECT s.closed, s.r, s.symbol, p.trader, o.money FROM signals s JOIN plans p ON p.id=s.plan_id LEFT JOIN orders o ON o.signal_id=s.id
         WHERE s.status='accepted' AND s.r IS NOT NULL ORDER BY s.closed""").fetchall()
+    moves = {}
+    for m in db.execute("SELECT * FROM moves WHERE status='done' ORDER BY id"):
+        moves.setdefault(m["signal_id"], []).append({"at": stamp(m["created"]), **{k: m[k] for k in ("kind", "old", "new", "r", "reason")}})
     seen = orders.report()
     back = name(monday - timedelta(days=7))
     return {
@@ -58,7 +61,7 @@ def collect(db, charts, symbols, now):
         "ordering": orders.enabled(db),
         "done": [{"at": stamp(r["closed"]), "r": r["r"], "symbol": r["symbol"], "trader": r["trader"], "money": r["money"]} for r in done],
         "signals": [{**{k: r[k] for k in ("id", "symbol", "action", "entry", "stop", "target", "reason", "price", "status", "result", "r", "trader",
-                                          "ticket", "lots", "fill", "exit", "money")},
+                                          "ticket", "lots", "fill", "exit", "money", "sl", "kept")}, "moves": moves.get(r["id"], []),
                      "kind": r["entry_type"], "plan": r["plan_id"], "problems": json.loads(r["problems"]),
                      "at": stamp(r["created"]), "closed": stamp(r["closed"])} for r in signals],
         "plans": [{"id": r["id"], "symbol": r["symbol"], "trader": r["trader"], "at": stamp(r["created"]), "until": stamp(r["expires"]),
@@ -93,7 +96,7 @@ def public(file, sha):
     return {"message": f"Update {file}", "branch": "main", "content": content, **({"sha": sha} if sha else {})}
 
 
-SIDES, ENDS = {"buy": "買い", "sell": "売り"}, {"target": "利確", "stop": "損切り", "closed": "途中決済"}
+SIDES, ENDS = {"buy": "買い", "sell": "売り"}, {"target": "利確", "stop": "損切り", "closed": "途中決済", "trail": "動かしたSLで決済"}
 TRADERS = {"claude": "Claude", "codex": "ChatGPT"}
 signed = lambda v, unit, digits=0: f"{v:+,.{digits}f}{unit}".replace("-", "−")
 

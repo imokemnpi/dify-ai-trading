@@ -38,7 +38,7 @@ const $ = id => document.getElementById(id), D = JSON.parse($("data").textConten
 const ink = k => css.getPropertyValue("--" + k).trim();
 const NAMES = {claude: "Claude", codex: "ChatGPT", summary: "まとめ"}, ARROW = {up: "↑", down: "↓", neutral: "→"};
 const STANCE = {buy_only: "買いだけ", sell_only: "売りだけ", both: "買いも売りも可", stand_aside: "様子見"};
-const RESULT = {waiting: "約定待ち", entered: "保有中", target: "利確", stop: "損切り", closed: "途中で決済", expired: "約定せず終了", unknown: "判定できない"};
+const RESULT = {waiting: "約定待ち", entered: "保有中", target: "利確", stop: "損切り", closed: "途中で決済", trail: "動かしたSLで決済", expired: "約定せず終了", unknown: "判定できない"};
 const STATE = {adopt: "採用", hold: "保留", reject: "却下"}, KIND = {report: "報告", idea: "気づき", trouble: "困りごと"};
 const fmt = new Intl.DateTimeFormat("ja-JP", {timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 const when = t => t ? fmt.format(t) : "—", side = a => a === "buy" ? "買い" : "売り", short = s => s.replace("#", "");
@@ -118,7 +118,7 @@ function chart() {
     const price = s.fill ?? s.entry, x = at(s.at), x2 = at(s.closed ?? D.made), color = ink(s.trader ?? "muted");
     if (!inside(price)) continue;
     if (s.exit != null && inside(s.exit)) { rule(g, x, y(price), x2, y(s.exit), color, 2); dot(g, x2, y(s.exit), color, 3.5); } else rule(g, x, y(price), x2, y(price), color, 2);
-    if (["waiting", "entered"].includes(s.result)) for (const v of [s.stop, s.target]) if (inside(v)) rule(g, x, y(v), w - right, y(v), ink("muted"), 1.5, [6, 4]);
+    if (["waiting", "entered"].includes(s.result)) for (const v of [s.sl || s.stop, s.target]) if (inside(v)) rule(g, x, y(v), w - right, y(v), ink("muted"), 1.5, [6, 4]);
     dot(g, x, y(price), color); g.fillStyle = ink("text"); g.textAlign = "left"; g.fillText(s.action === "buy" ? "▲買" : "▼売", x + 8, y(price) + (s.action === "buy" ? 12 : -12));
   }
   const i = hover == null ? bars.length - 1 : Math.max(0, Math.min(bars.length - 1, Math.floor((hover - 8) / step))), b = bars[i];
@@ -165,9 +165,10 @@ const TABS = {
     if (!rows.length) return [empty("今週はまだ注文がありません。")];
     const head = ["時刻", "銘柄", "向き", "入る価格", "損切り", "利確", "結果", "R", "損益", "方針", "理由"];
     return [el("div", {class: "scroll"}, el("table", {}, el("thead", {}, el("tr", {}, head.map(t => el("th", {}, t)))), el("tbody", {}, rows.map(s => el("tr", {},
-      el("td", {}, when(s.at)), el("td", {}, short(s.symbol)), el("td", {}, side(s.action)), ...[s.fill ?? s.entry, s.stop, s.target].map(v => el("td", {class: "n"}, px(s.symbol, v))),
+      el("td", {}, when(s.at)), el("td", {}, short(s.symbol)), el("td", {}, side(s.action)), ...[s.fill ?? s.entry, s.stop, s.target].map((v, i) => el("td", {class: "n"}, px(s.symbol, v), i === 1 && s.moves?.some(m => m.kind === "modify") ? [el("br"), "→ " + px(s.symbol, s.sl)] : null)),
       el("td", {}, RESULT[s.result] ?? "—", s.ticket ? "" : "（計算上）"), el("td", {class: "n"}, s.r == null ? "—" : signed(s.r)), el("td", {class: "n"}, s.money == null ? "—" : signed(s.money, 0) + "円"),
-      el("td", {}, who(s.trader)), el("td", {class: "w"}, s.reason))))))];
+      el("td", {}, who(s.trader)), el("td", {class: "w"}, s.reason, (s.moves ?? []).map(m => el("div", {class: "meta"}, `${when(m.at)} ${m.kind === "modify" ? `SLを ${px(s.symbol, m.old)} → ${px(s.symbol, m.new)}` : "途中で決済"}（その時 ${signed(m.r)}R）：${m.reason}`)),
+        s.kept == null ? null : el("div", {class: "meta"}, `何もしなかった場合：${signed(s.kept)}R`)))))))];
   }],
   passed: ["見送り・断り", () => {
     const rows = D.signals.filter(s => s.status !== "accepted").reverse();

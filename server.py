@@ -7,6 +7,7 @@ POST /plan          {"symbol": "GBPUSD#", "trader": "claude"|"codex", "instructi
 GET  /plans/latest?symbol=GBPUSD%23
 GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}
+POST /positions     {"action": "show"|"move"|"close", "signalId", "stop", "reason"}: open positions, see positions.py
 POST /review        {"symbol", "trader", "instructions"}; POST /review/summary {"symbol", "instructions"}: the daily look back
 POST /meeting/propose, /meeting/vote {"trader", "instructions"}; POST /meeting/close {}: every 10 decided trades
 POST /page {}: write the result page of this week again; /page/public {file, sha}: the same page as GitHub takes it
@@ -36,6 +37,7 @@ import meetings
 import messages
 import orders
 import page
+import positions
 import reviews
 import signals
 
@@ -343,6 +345,7 @@ def show_check(symbol, market=market, now=None):
     with signals.LOCK, closing(database()) as db, db:
         signals.settle(db, symbol, chart)
         orders.sync(db, now)
+        positions.compare(db, symbol, chart)
         return signals.glance(db, chart, price(chart), latest(symbol, now)["plans"], now)
 
 
@@ -389,6 +392,54 @@ def place(result, command, wait):
             return {**result, "text": result["text"] + f"\n**デモ口座に注文を出しました（#{row['ticket']}）。**"}
         if time.monotonic() >= end:
             return {**result, "text": result["text"] + "\n**デモ口座に送りましたが、まだ返事がありません。同じ注文を出し直さず、次の価格チェックで確かめてください。**"}
+        time.sleep(0.5)
+
+
+def take_position(body, market=market, now=None, wait=15):
+    """Show the open positions, or move one stop, or close one."""
+    action, number = body.get("action"), positions.wanted(body)
+    if action not in ("show", "move", "close"):
+        raise PlanError(400, "invalid_request", "action は show / move / close")
+    deadline, now, charts = time.monotonic() + TOTAL_SECONDS, now or datetime.now(timezone.utc), {}
+    with signals.LOCK, closing(database()) as db, db:
+        orders.sync(db, now)
+        rows = positions.held(db)
+    for symbol in {r["symbol"] for r in rows if action == "show" or action == "close" and r["signal_id"] == number}:
+        try:
+            chart = with_m5(symbol, deadline, market)
+            charts[symbol] = chart, price(chart)
+        except PlanError:
+            charts[symbol] = None
+    with signals.LOCK, closing(database()) as db, db:
+        orders.sync(db, now)
+        if action == "show":
+            return positions.show(db, charts, orders.report(), now)
+        symbol = next((r["symbol"] for r in positions.held(db) if r["signal_id"] == number), None)
+        result = positions.request(db, body, charts.get(symbol), orders.report(), now)
+    if "error" in result:
+        raise PlanError(400, "invalid_request", result["error"])
+    return tell(result, wait) if result["command"] else {k: result[k] for k in ("status", "text")}
+
+
+def tell(wish, wait):
+    """Send a wish that is already written down, then wait a little for MT4's answer."""
+    try:
+        orders.send(*wish["command"])
+    except OSError as error:
+        print("wish not written:", error, flush=True)
+        with signals.LOCK, closing(database()) as db, db:
+            db.execute("UPDATE moves SET status='failed', error='指示を渡せなかった' WHERE id=?", (wish["move"],))
+    end = time.monotonic() + wait
+    while True:
+        with signals.LOCK, closing(database()) as db, db:
+            orders.receipts(db)
+            row = db.execute("SELECT * FROM moves WHERE id=?", (wish["move"],)).fetchone()
+        if row["status"] == "failed":
+            return {"status": "refused", "text": f"## できませんでした（記録は残しています）\n{wish['text']}\n理由：\n- {row['error']}"}
+        if row["status"] == "done":
+            return {"status": "done", "text": f"## {wish['done']}（デモ口座）\n{wish['text']}"}
+        if time.monotonic() >= end:
+            return {"status": "sent", "text": f"## 送りましたが、まだ返事がありません\n{wish['text']}\n**同じ指示を出し直さず、次の回に show で確かめてください。**"}
         time.sleep(0.5)
 
 
@@ -524,6 +575,7 @@ def show_feedback(symbol, market=market):
             chart = with_m5(symbol, time.monotonic() + TOTAL_SECONDS, market)
             with signals.LOCK, closing(database()) as db, db:
                 signals.settle(db, symbol, chart)
+                positions.compare(db, symbol, chart)
         except PlanError as error:  # e.g. the market is closed: show what is known
             note = f"\n\n相場データを更新できなかったので、決着待ちの分は前回の判定のままです（{error.code}）。"
     with closing(database()) as db:
@@ -546,7 +598,7 @@ def take_reply(body, now=None):
             raise PlanError(400, "invalid_request", str(error)) from error
 
 
-POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/replies": take_reply, "/page": make_page, "/page/public": public_page, "/daily": day_text,
+POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/positions": take_position, "/replies": take_reply, "/page": make_page, "/page/public": public_page, "/daily": day_text,
          "/review": lambda body: review(body), "/review/summary": lambda body: review({**body, "trader": None}),
          **{"/meeting/" + stage: lambda body, stage=stage: meeting(stage, body) for stage in ("propose", "vote", "close")}}
 

@@ -222,19 +222,19 @@ ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text":
 ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
 for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
 ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
-ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/replies", "/page", "/page/public", "/daily", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/positions", "/replies", "/page", "/page/public", "/daily", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
 
 # ---- demo orders, with a pretended EA: the same files, no MT4
 import orders as o
 from pathlib import Path
 o.FOLDER = Path(tempfile.mkdtemp())
 (o.FOLDER / "commands").mkdir(); (o.FOLDER / "receipts").mkdir()
-def ea(at, *lines, mode="demo", ready="1", bid=1.28, ask=1.2801):
+def ea(at, *lines, mode="demo", ready="1", bid=1.28, ask=1.2801, version="1.004"):
     stamp = int(at.timestamp())
-    (o.FOLDER / "report.tsv").write_text("\n".join([f"account\t{mode}\tJPY\t1000000.00\t1000000.00\t{stamp}\t7200\t1.003\t{ready}\t1",
+    (o.FOLDER / "report.tsv").write_text("\n".join([f"account\t{mode}\tJPY\t1000000.00\t1000000.00\t{stamp}\t7200\t{version}\t{ready}\t1",
         f"symbol\tGBPUSD#\t{bid}\t{ask}\t0.00001\t5\t0\t160\t0.00001\t0.01\t0.01", *lines]) + "\n")
-def line(comment, kind, live=True, magic=2601, ticket=77, opened=1.285, closed=None, close=0, money=0):
-    return "\t".join(map(str, ["order", "live" if live else "hist", ticket, magic, comment, kind, "GBPUSD#", 0.5, opened, 1.287, 1.281, 1, int(closed.timestamp()) if closed else 0, close, money, 0, 0]))
+def line(comment, kind, live=True, magic=2601, ticket=77, opened=1.285, closed=None, close=0, money=0, sl=1.287):
+    return "\t".join(map(str, ["order", "live" if live else "hist", ticket, magic, comment, kind, "GBPUSD#", 0.5, opened, sl, 1.281, 1, int(closed.timestamp()) if closed else 0, close, money, 0, 0]))
 sentto = lambda: [f.read_text().strip().split("\t") for f in sorted((o.FOLDER / "commands").glob("*.txt"))]
 def answer(text):
     for f in (o.FOLDER / "commands").glob("*.txt"):
@@ -247,7 +247,7 @@ def answering(text, **kw):
     t = Thread(target=run); t.start(); got = send(wait_=5, **kw); t.join(); return got
 def send(at=T, chart=None, wait_=0, **kw): return s.take_signal({**GOOD, **kw}, market=lambda x, d: chart or chart5(FLAT, FLAT), now=at, wait=wait_)
 def clean():
-    with s.database() as db: db.execute("delete from signals"); db.execute("delete from orders")
+    with s.database() as db: db.execute("delete from signals"); db.execute("delete from orders"); db.execute("delete from moves")
     for f in [*(o.FOLDER / "commands").iterdir(), *(o.FOLDER / "receipts").iterdir()]: f.unlink()
 def state():
     return dict(s.database().execute("select o.*, s.status, s.result, s.r, s.problems from orders o join signals s on s.id=o.signal_id").fetchone())
@@ -310,6 +310,98 @@ except OSError: broke = True
 commands.mkdir(); ok("a failing send does not undo the stop", broke and not o.enabled(s.database()) and again(T + timedelta(minutes=8), 3) == ["close"])
 with s.database() as db: o.switch(db, "on")
 ok("on ends it", not o.flattening(s.database()))
+with s.database() as db: o.switch(db, "off")
+clean()
+
+# ---- looking after open positions: sold at 1.285, first stop 1.287 (1R = 0.002), target 1.281
+import positions as pos
+with s.database() as db: o.switch(db, "on")
+def hold(close, at=T + timedelta(minutes=5), **kw):  # a filled sell, with the price now
+    go({"kind": 1, "close": close}, at=at); quote(close, at, **kw); return state()
+def quote(close, at, sl=1.287, **kw):
+    ea(at, line(state()["order_id"], 1, close=close, sl=sl), **{"bid": close - 0.0001, "ask": close, **kw}); sync(at)
+def wish(at=T + timedelta(minutes=5), reply=None, chart=None, market=None, **kw):
+    def run():
+        for _ in range(60):
+            if sentto(): return answer(reply)
+            time.sleep(0.05)
+    t = Thread(target=run) if reply else None
+    if t: t.start()
+    got = s.take_position({"signalId": state()["signal_id"], "reason": "建値まで上げて守る", **kw}, market=market or (lambda x, d: chart or chart5(FLAT, FLAT)), now=at, wait=5 if reply else 0)
+    if t: t.join()
+    return got
+moves = lambda: [dict(m) for m in s.database().execute("select * from moves order by id")]
+hold(1.284)
+ok("the best R so far is kept", state()["best"] == 0.5 and state()["sl"] == 1.287)
+got = wish(action="show")
+ok("show", state()["signal_id"] in got["text"] and "+0.50R" in got["text"] and "まだ動かせない" in got["text"] and "方針は崩れていない" in got["text"] and not moves() and not sentto())
+got = wish(action="move", stop=1.285)
+ok("not before 1R", got["status"] == "refused" and "1Rに届いていない" in got["text"] and not sentto() and moves()[0]["status"] == "refused")
+hold(1.2829); quote(1.2842, T + timedelta(minutes=5))
+ok("having reached 1R once is enough", state()["best"] == 1.05 and "SL：動かせる" in wish(action="show")["text"])
+ok("never wider", "損失が減る方向" in wish(action="move", stop=1.288)["text"] and "損失が減る方向" in wish(action="move", stop=1.287)["text"] and not sentto())
+ok("not beyond the price", "近すぎる" in wish(action="move", stop=1.2842)["text"] and not sentto())
+ok("old EA", (quote(1.2842, T + timedelta(minutes=5), version="1.003"), "EAが古く" in wish(action="move", stop=1.285)["text"])[1] and not sentto())
+ok("MT4 off", (quote(1.2842, T + timedelta(minutes=5), ready="0"), "自動売買がオフ" in wish(action="move", stop=1.285)["text"])[1] and not sentto())
+quote(1.2842, T + timedelta(minutes=5))
+for name, kw in (("no reason", {"reason": ""}), ("no price", {"stop": None}), ("unknown position", {"signalId": "S1"}), ("unknown action", {"action": "open"})):
+    ok("bad wish: " + name, refused("invalid_request", lambda kw=kw: wish(**{"action": "move", "stop": 1.285, **kw})))
+wish(action="move", stop=1.285); c = sentto()[0]
+ok("the command is what the EA reads", c == ["modify", state()["order_id"], "2601", "1.28500", str(int((T + timedelta(minutes=5)).timestamp()))])
+ok("one wish at a time", "返事を待っている" in wish(action="move", stop=1.2849)["text"] and len(sentto()) == 1 and "返事を待っている" in wish(action="show")["text"])
+[f.unlink() for f in (o.FOLDER / "commands").glob("*.txt")]; quote(1.2842, T + timedelta(minutes=6), sl=1.285)
+ok("a lost receipt is seen in the report", [m["status"] for m in moves() if m["new"] == 1.285][-1] == "done" and state()["sl"] == 1.285)
+hold(1.2829); wish(action="move", stop=1.285); [f.unlink() for f in (o.FOLDER / "commands").glob("*.txt")]; quote(1.2842, T + timedelta(minutes=18))
+ok("no answer ends the wish", moves()[-1]["status"] == "failed")
+hold(1.2829); got = wish(action="move", stop=1.285, reply="error\ttoo_close_to_price\t")
+ok("MT4 refuses a move", got["status"] == "refused" and "近すぎる" in got["text"] and moves()[-1]["status"] == "failed")
+got = wish(action="move", stop=1.2845, reply="ok\t77")
+ok("a stop moves", got["status"] == "done" and "1.287 から 1.2845" in got["text"] and moves()[-1]["r"] == 1.05)
+quote(1.2842, T + timedelta(minutes=6), sl=1.2845)
+ok("then only further", "損失が減る方向" in wish(T + timedelta(minutes=6), action="move", stop=1.2850)["text"])
+out = T + timedelta(minutes=7)
+ea(out, line("zj[sl]", 1, live=False, closed=out, close=1.2845, sl=1.2845, money=900)); sync(out)
+ok("out at the moved stop", state()["result"] == "trail" and state()["r"] == 0.25 and state()["state"] == "closed")
+ok("not judged yet", "まだ決まっていない" in s.show_feedback("GBPUSD#", market=lambda x, d: chart5(FLAT, FLAT))["text"])
+b5 = lambda minute, low, high, **kw: {"open_time": (T.replace(minute=0, second=0) + timedelta(minutes=minute)).isoformat(), "open": 1.2845, "low": low, "high": high, "close": 1.284, "is_closed": True, **kw}
+def later_bars(*bars):
+    c = chart5(FLAT, FLAT); first = T.replace(minute=0, second=0); start = int((out - first).total_seconds() // 300) * 5
+    c["bars"]["M5"] = [b5(start - 5, 1.28, 1.29), *(b5(start + 5 * i, *x) for i, x in enumerate(bars))]; return c
+K = lambda *bars: pos.without({"action": "sell", "stop": 1.287, "target": 1.281}, 1.285, out, later_bars(*bars)["bars"]["M5"])
+ok("without the move: target", K((1.283, 1.285), (1.2809, 1.284)) == 2.0)
+ok("without the move: stop", K((1.283, 1.2871)) == -1.0 and K((1.2809, 1.2871)) == -1.0)
+ok("without the move: open", K((1.283, 1.285)) is None)
+ok("candles that start too late decide nothing", pos.without({"action": "sell", "stop": 1.287, "target": 1.281}, 1.285, out, [b5(600, 1.28, 1.29)]) is None)
+friday = datetime(2026, 12, 18, 19, 45, tzinfo=timezone.utc)
+ok("the weekend ends it", pos.without({"action": "sell", "stop": 1.287, "target": 1.281}, 1.285, friday, [
+    {"open_time": (friday + timedelta(minutes=5 * i)).isoformat(), "open": 1.284, "low": 1.283, "high": 1.285, "close": 1.284, "is_closed": True} for i in range(3)]) == 0.5)
+s.show_check("GBPUSD#", market=lambda x, d: later_bars((1.2809, 1.284)), now=out); text = s.show_feedback("GBPUSD#", market=closed_market)["text"]
+ok("feedback tells the story", "SLを 1.287 → 1.2845" in text and "何もしなかった場合：+2.00R" in text and "実際は +0.25R" in text and state()["kept"] == 2.0)
+with s.database() as db:
+    paper = meetings.material(db) if "meetings" in globals() else s.meetings.material(db)
+ok("the meeting sees it", "1件、実際の合計 +0.25R、何もしなかった場合の合計 +2.00R" in paper and "動かしたSLで決済" in paper)
+shown = s.page.collect(s.database(), [], ["GBPUSD#"], T)["signals"][-1]
+ok("the page has it", shown["kept"] == 2.0 and shown["sl"] == 1.2845 and [m["new"] for m in shown["moves"]] == [1.2845])
+hold(1.284); got = wish(action="close")
+ok("no closing while the plan holds", got["status"] == "refused" and "崩れていない" in got["text"] and not sentto())
+ok("no closing without prices", "相場データを読めず" in wish(action="close", market=closed_market)["text"] and not sentto())
+with s.database() as db:
+    base = dict(db.execute("select p.* from plans p join signals s on s.plan_id=p.id").fetchone())
+    flip = {**base, "id": "Pflip", "created": (T + timedelta(minutes=1)).isoformat(), "expires": (T + timedelta(hours=9)).isoformat(),
+            "plan": __import__("json").dumps({**PLAN, "stance": "stand_aside", "zones": []})}
+    db.execute(f"insert into plans({','.join(flip)}) values({','.join('?' * len(flip))})", list(flip.values()))
+ok("a plan that only waits does not break it", "崩れていない" in wish(action="close")["text"])
+with s.database() as db: db.execute("update plans set plan=? where id='Pflip'", (__import__("json").dumps({**PLAN, "stance": "buy_only"}),))
+ok("show says that closing is allowed", "できる（Claudeの新しい方針" in wish(action="show")["text"])
+got = wish(action="close", reply="ok\t77")
+ok("closing when the plan turned", got["status"] == "done" and "決済しました" in got["text"])
+ea(out, line(state()["order_id"], 1, live=False, closed=out, close=1.2871, money=900)); sync(out)
+ok("an asked close near the stop is not called a stop", state()["result"] == "closed")
+with s.database() as db: db.execute("delete from plans where id='Pflip'")
+hold(1.2829); wish(action="move", stop=1.285)
+[f.unlink() for f in (o.FOLDER / "commands").glob("*.txt")]
+ea(out, line("zj[tp]", 1, live=False, closed=out, close=1.281, money=9000)); sync(out)
+ok("ended before the move", moves()[-1]["status"] == "failed" and state()["result"] == "target")
 with s.database() as db: o.switch(db, "off")
 clean()
 
@@ -428,7 +520,7 @@ for bad in ("../plans.sqlite3", "FX-Trade-2026-1214-1218.HTML/../x", None):
     try: s.public_page({"file": bad}); ok("only result pages go out", False)
     except s.PlanError as e: ok("only result pages go out", e.status == 400)
 with s.database() as db:
-    db.execute("delete from signals"); db.execute("delete from orders"); db.execute("delete from plans")
+    db.execute("delete from signals"); db.execute("delete from orders"); db.execute("delete from moves"); db.execute("delete from plans")
     for who in ("claude", "codex"): db.execute("insert into plans(id,symbol,trader,created,expires,price,status,problems,plan,instructions) values(?,'GOLD#',?,'2026-12-01T00:00:00+00:00','2026-12-01T06:00:00+00:00',1,'ok','[]','{}','x')", ("D" + who, who))
     for i, (closed, r, who, result) in enumerate((("2026-12-16T14:59:00+00:00", 2.0, "claude", "target"), ("2026-12-16T15:01:00+00:00", -1.0, "codex", "stop"), ("2026-12-17T15:00:00+00:00", 5.0, "claude", "target"), (None, None, "codex", "entered"))):
         db.execute("insert into signals(id,created,symbol,action,reason,price,status,problems,result,r,closed,plan_id) values(?,'2026-12-16T03:00:00+00:00','GOLD#','sell','x',1,'accepted','[]',?,?,?,?)", (f"D{i}", result, r, closed, "D" + who))
