@@ -313,6 +313,23 @@ ok("on ends it", not o.flattening(s.database()))
 with s.database() as db: o.switch(db, "off")
 clean()
 
+# ---- RSI and ATR for muse
+import indicators as ind
+def wave(closes): return [{"open_time": f"t{i:03}", "close": c, "high": c + 1, "low": c - 1} for i, c in enumerate(closes)]
+ok("too few bars", ind.rsi(wave(range(14))) == [None] * 14 and ind.atr(wave(range(14))) == [None] * 14)
+ok("RSI at its ends", ind.rsi(wave(range(30)))[-1] == 100 and ind.rsi(wave(range(30, 0, -1)))[-1] == 0 and ind.rsi(wave([5] * 30))[-1] == 50)
+wilder = [44.34, 44.09, 44.15, 43.61, 44.33, 44.83, 45.10, 45.42, 45.84, 46.08, 45.89, 46.03, 45.61, 46.28, 46.28, 46.00]
+ok("RSI of a known example", round(ind.rsi(wave(wilder))[14], 1) == 70.5 and round(ind.rsi(wave(wilder))[15], 1) == 66.2)
+ok("ATR counts gaps", ind.atr(wave([5] * 20))[-1] == 2 and abs(ind.atr(wave([5] * 20 + [8]))[-1] - (13 * 2 + 4) / 14) < 1e-9)
+def long5():
+    c = chart5(FLAT, FLAT); at = lambda i, m: (T - timedelta(minutes=m * i)).isoformat()
+    c["bars"] = {**c["bars"], **{f: [{**bar, "open_time": at(i, m), "close": 1.28 + i % 3 * 0.0001} for i in range(90)] for f, m in (("M5", 5), ("M15", 15), ("H1", 60))}}
+    return c
+shown = s.show_market("GBPUSD#", market=lambda x, d: long5(), now=T)["text"]
+ok("muse gets them on the short frames", shown.count("RSI14,ATR14") == 3 and "短期の目安" in shown and "M5 RSI " in shown and "pips" in shown.split("### W1")[0])
+ok("every short row has them", all(len(r.split(",")) == 9 for r in shown.split("### M5")[1].split("\n\n")[0].splitlines()[1:]))
+ok("the plans do not change", "RSI" not in s.market_text(long5(), T))
+
 # ---- looking after open positions: sold at 1.285, first stop 1.287 (1R = 0.002), target 1.281
 import positions as pos
 with s.database() as db: o.switch(db, "on")

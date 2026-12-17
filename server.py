@@ -33,6 +33,7 @@ from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 
 import daily
+import indicators
 import meetings
 import messages
 import orders
@@ -57,6 +58,7 @@ CODEX_OFF = ("shell_tool", "unified_exec", "view_image", "code_mode_host", "apps
              "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "multi_agent",
              "goals", "tool_suggest", "skill_search", "skill_mcp_dependency_install", "sleep_tool")
 MAX_HOURS = 24
+SHORT = ("M5", "M15", "H1")  # the frames that get RSI and ATR, only for muse
 LOCKS = {name: Lock() for name in TRADERS}
 COLLECT_LOCK = Lock()
 SNAPSHOT = {"at": None, "charts": None}
@@ -129,14 +131,24 @@ def market(symbol, deadline):
     return chart
 
 
-def market_text(chart, now, frames=BARS):
+def market_text(chart, now, frames=BARS, extra=()):
     """The candles as small tables (oldest first) and the user's hand-drawn lines with their age."""
     out = [f"銘柄 {chart['symbol']} / 観測時刻（UTC） {chart['captured_at']} / 現在値 {price(chart)}"]
+    pip = signals.PIPS[chart["symbol"]]
+    added = {}
+    for frame in extra:
+        bars = chart["bars"][frame][::-1]
+        added[frame] = {b["open_time"]: ["-" if r is None else f"{r:.1f}", "-" if a is None else f"{a / pip:.1f}"]
+                        for b, r, a in zip(bars, indicators.rsi(bars), indicators.atr(bars))}
+    if added:
+        out.append("短期の目安（形成中の足を含む）：" + "、".join(
+            f"{frame} RSI {found[0]}・ATR {found[1]}pips" for frame in extra for found in [added[frame][chart["bars"][frame][0]["open_time"]]]))
     for frame, count in frames.items():
-        out += [f"\n### {frame}（古い順。時刻UTC,始値,高値,安値,終値,21SMA,75SMA。最後の行は形成中のことがある）"]
+        out += [f"\n### {frame}（古い順。時刻UTC,始値,高値,安値,終値,21SMA,75SMA{',RSI14,ATR14（pips）' if frame in added else ''}。最後の行は形成中のことがある）"]
         for bar in reversed(chart["bars"][frame][:count]):
             cells = [bar["open_time"][:16]] + [f"{bar[k]:.5f}" if bar.get(k) is not None else "-"
                                                for k in ("open", "high", "low", "close", "sma21", "sma75")]
+            cells += added.get(frame, {}).get(bar["open_time"], [])
             out.append(",".join(cells) + ("" if bar.get("is_closed") else ",形成中"))
     drawings = chart.get("main_pc_drawings") or {}
     out.append("\n### ユーザーの手描きライン")
@@ -335,7 +347,7 @@ def with_m5(symbol, deadline, market):
 
 def show_market(symbol, market=market, now=None):
     chart = with_m5(known(symbol), time.monotonic() + TOTAL_SECONDS, market)
-    return {"text": market_text(chart, now or datetime.now(timezone.utc), {**BARS, "M5": 60}), "price": price(chart),
+    return {"text": market_text(chart, now or datetime.now(timezone.utc), {**BARS, "M5": 60}, SHORT), "price": price(chart),
             "captured_at": chart["captured_at"]}
 
 

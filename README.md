@@ -7,7 +7,7 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 | Dify のナレッジ「FX 指示書」 | 方針の作り方と手法。**内容を変えるときはここを直す**（`knowledge/` は最初に入れた控え） |
 | Dify のワークフロー「[claude・chatgpt] FX 方針づくり」 | 新しい方針を2人に作らせる。取り込み用は `dify/make-plan.yml` |
 | Dify のワークフロー「[muse] FX 最新の方針」 | 保存してある有効な方針を返すだけ。AIは呼ばない。取り込み用は `dify/show-plan.yml` |
-| Dify のワークフロー「[muse] FX 相場データ」 | W1〜M5の足、移動平均、手描きライン（`dify/market.yml`） |
+| Dify のワークフロー「[muse] FX 相場データ」 | W1〜M5の足、移動平均、手描きライン（`dify/market.yml`）。M5・M15・H1にはRSI(14)とATR(14)も付く（`indicators.py`。MT4と同じ計算。方針づくりには渡さない） |
 | Dify のワークフロー「[muse] FX トレード執行（デモ口座）」 | 売買シグナルを検査し、通ったものを**MT4のデモ口座に注文する**。見送りは記録だけ（`dify/signal.yml`） |
 | Dify のワークフロー「[muse] FX 保有ポジションの見直し」 | 持っているポジションの損益と今のSLを見る。決まりの中でSLを動かすか、途中で決済する（`dify/positions.yml`） |
 | Dify のワークフロー「[muse] FX 価格チェック」 | 今の価格と、方針の価格帯までの距離だけを数行で返す（`dify/check.yml`）。どこまで近ければ全部読むかは、ナレッジ「ぜじへの指示」に書く |
@@ -53,4 +53,4 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 最初の取り込み：`dify/install.py` を `dify-api-1` コンテナの中で動かす（使い方はファイルの先頭）。ナレッジを作り、`build.py` でIDを入れた `make-plan.yml` を取り込む。同じ名前のものがあれば何もしない。
 - 方針はAIごとに最新の1つだけが有効。新しい方針が期限切れになっても、前の方針には戻らない。
 - CodexもClaudeも、ファイルを読む・コマンドを動かす機能を止めて呼ぶ。使った形跡があれば答えを捨てる。
-- 作り直し：`docker build -t fx-strategy:17 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
+- 作り直し：`docker build -t fx-strategy:18 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
