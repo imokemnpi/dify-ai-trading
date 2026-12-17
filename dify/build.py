@@ -234,11 +234,12 @@ write("signal.yml", "[muse] FX トレード執行（デモ口座）", "ぜじの
 
 POSITION = '''import json
 
-def main(action, signalId=None, stop=None, reason=None) -> dict:
-    return {"json": json.dumps({"action": action, "signalId": signalId, "stop": stop, "reason": reason}, ensure_ascii=False)}
+def main(action, signalId=None, currentStop=None, stop=None, reason=None) -> dict:
+    return {"json": json.dumps({"action": action, "signalId": signalId, "currentStop": currentStop, "stop": stop, "reason": reason}, ensure_ascii=False)}
 '''
 HELD = [field("action", "見る・SLを動かす・途中で決済（そのまま持つなら show だけ）", "select", True, options=["show", "move", "close"], default="show"),
         field("signalId", "ポジションの番号（show で出る S から始まるもの）", "text-input", max_length=80),
+        field("currentStop", "直前の show で読んだ「今のSL」（move と close では必須）", "number"),
         field("stop", "新しいSLの価格（move の時だけ）", "number"),
         field("reason", "理由（move と close では必須）", "paragraph", max_length=2000)]
 write("positions.yml", "[muse] FX 保有ポジションの見直し", "持っているポジションの損益と今のSLを見る。決まりの中でSLを動かすか、途中で決済する。デモ口座だけ。", "🛡️", [

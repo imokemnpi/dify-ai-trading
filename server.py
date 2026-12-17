@@ -7,7 +7,7 @@ POST /plan          {"symbol": "GBPUSD#", "trader": "claude"|"codex", "instructi
 GET  /plans/latest?symbol=GBPUSD%23
 GET  /market?symbol=GBPUSD%23      the candles and the hand-drawn lines as text
 POST /signals       {"symbol", "action", "entryType", "entry", "stop", "target", "expiresMinutes", "planId", "reason"}
-POST /positions     {"action": "show"|"move"|"close", "signalId", "stop", "reason"}: open positions, see positions.py
+POST /positions     {"action": "show"|"move"|"close", "signalId", "currentStop", "stop", "reason"}: open positions, see positions.py
 POST /review        {"symbol", "trader", "instructions"}; POST /review/summary {"symbol", "instructions"}: the daily look back
 POST /meeting/propose, /meeting/vote {"trader", "instructions"}; POST /meeting/close {}: every 10 decided trades
 POST /page {}: write the result page of this week again; /page/public {file, sha}: the same page as GitHub takes it
@@ -395,15 +395,17 @@ def place(result, command, wait):
         time.sleep(0.5)
 
 
-def take_position(body, market=market, now=None, wait=15):
+def take_position(body, market=market, now=None, wait=15, deadline=None):
     """Show the open positions, or move one stop, or close one."""
     action = body.get("action")
     if action not in ("show", "move", "close"):
         raise PlanError(400, "invalid_request", "action は show / move / close")
-    deadline, now, charts = time.monotonic() + TOTAL_SECONDS, now or datetime.now(timezone.utc), {}
+    after = lambda: "\n\n# 今の状態\n" + take_position({"action": "show"}, market, given, deadline=deadline)["text"]
+    given, now = now, now or datetime.now(timezone.utc)
+    deadline, charts = deadline or time.monotonic() + TOTAL_SECONDS, {}  # one deadline, also for the state afterwards
     with signals.LOCK, closing(database()) as db, db:
         orders.sync(db, now)
-        rows = positions.held(db) if action == "show" else []
+        rows = positions.held(db, now) if action == "show" else []
     for symbol in {r["symbol"] for r in rows}:
         try:
             chart = with_m5(symbol, deadline, market)
@@ -417,7 +419,8 @@ def take_position(body, market=market, now=None, wait=15):
         result = positions.request(db, body, orders.report(), now)
     if "error" in result:
         raise PlanError(400, "invalid_request", result["error"])
-    return tell(result, wait) if result["command"] else {k: result[k] for k in ("status", "text")}
+    told = tell(result, wait) if result["command"] else result
+    return {"status": told["status"], "text": told["text"] + after()}
 
 
 def tell(wish, wait):

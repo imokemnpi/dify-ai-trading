@@ -14,9 +14,17 @@ WORDS = {"buy": "買い", "sell": "売り"}
 AGAINST = {"buy": "sell_only", "sell": "buy_only"}
 
 
-def held(db):
-    return db.execute("""SELECT o.*, s.symbol, s.action, s.entry, s.stop, s.target, s.reason, s.plan_id, p.trader FROM orders o
-        JOIN signals s ON s.id=o.signal_id JOIN plans p ON p.id=s.plan_id WHERE o.state='filled' ORDER BY o.sent""").fetchall()
+def held(db, now):
+    """The open positions. MT4 answers a moment before its next report shows the change, so for a short time its answer counts."""
+    rows = [dict(r) for r in db.execute("""SELECT o.*, s.symbol, s.action, s.entry, s.stop, s.target, s.reason, s.plan_id, p.trader FROM orders o
+        JOIN signals s ON s.id=o.signal_id JOIN plans p ON p.id=s.plan_id WHERE o.state='filled' ORDER BY o.sent""").fetchall()]
+    fresh = db.execute("SELECT * FROM moves WHERE status='done' AND created>? ORDER BY id", ((now - orders.REPORT_AGE).isoformat(),)).fetchall()
+    for row in rows:
+        row["sl"] = row["sl"] or row["stop"]
+        for move in (m for m in fresh if m["signal_id"] == row["signal_id"] and m["kind"] == "modify"):
+            row["sl"] = (max if row["action"] == "buy" else min)(row["sl"], move["new"])
+    gone = {m["signal_id"] for m in fresh if m["kind"] == "close"}
+    return [r for r in rows if r["signal_id"] not in gone]
 
 
 def live(row, seen):
@@ -50,7 +58,7 @@ def waiting(db, row):
 
 def show(db, charts, seen, now):
     """charts: {symbol: (chart, price) or None}. What muse reads before it decides."""
-    rows, why = held(db), orders.offline(seen, now)
+    rows, why = held(db, now), orders.offline(seen, now)
     out = [f"## 保有ポジション {len(rows)}件（デモ口座）"]
     if why:
         out.append(f"**今は動かせない：{why}。下の数字は古いことがある。**")
@@ -74,8 +82,9 @@ def show(db, charts, seen, now):
     return {"text": "\n".join(out if rows else [*out, "見直すものはありません。"]), "count": len(rows)}
 
 
-def problems(db, row, kind, stop, seen, now):
-    """The reasons this wish is refused (empty = allowed)."""
+def problems(db, row, kind, stop, known, seen, now):
+    """The reasons this wish is refused (empty = allowed). known: the stop muse read before it decided. Two runs of muse can overlap,
+    and then the second one must not act on what it read before the first one moved the stop."""
     why, quote = orders.offline(seen, now), (seen or {"symbols": {}})["symbols"].get(row["symbol"])
     if why:
         return [why]
@@ -85,6 +94,8 @@ def problems(db, row, kind, stop, seen, now):
         return ["前の指示の返事を待っている"]
     if not live(row, seen) or not quote:
         return ["MT4にこのポジションが見つからない（決着したばかりかもしれない）"]
+    if abs(known - (row["sl"] or row["stop"])) > 0.5 * 10 ** -quote["digits"]:
+        return [f"読んだ後にSLが変わっている（読んだSL {known}、今のSL {row['sl'] or row['stop']}）。下の今の状態を読んで、決め直す"]
     if kind == "close":
         return []
     bad, buy, (now_at, last) = [], row["action"] == "buy", room(row, quote)
@@ -104,12 +115,15 @@ def request(db, body, seen, now):
         return {"error": "move と close には reason（5〜2000字）が必要"}
     if kind == "modify" and (isinstance(stop, bool) or not isinstance(stop, (int, float)) or not 0 < stop < 1e7):
         return {"error": "move には新しいSLの価格 stop が必要"}
-    row = next((r for r in held(db) if r["signal_id"] == wanted(body)), None)
+    known = body.get("currentStop")
+    if isinstance(known, bool) or not isinstance(known, (int, float)) or not 0 < known < 1e7:
+        return {"error": "currentStop に、直前の show で読んだ「今のSL」を入れる"}
+    row = next((r for r in held(db, now) if r["signal_id"] == wanted(body)), None)
     if row is None:
         return {"error": "その番号の保有ポジションはない。show で出る S から始まる番号を signalId に入れる"}
     quote, ticket = (seen or {"symbols": {}})["symbols"].get(row["symbol"]), live(row, seen)
     stop = round(float(stop), quote["digits"] if quote else 5) if kind == "modify" else None
-    bad, before = problems(db, row, kind, stop, seen, now), row["sl"] or row["stop"]
+    bad, before = problems(db, row, kind, stop, known, seen, now), row["sl"] or row["stop"]
     price = ticket["close"] if ticket else None
     number = db.execute("INSERT INTO moves(created, signal_id, kind, old, new, price, r, reason, status, error) VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (now.isoformat(), row["signal_id"], kind, before, stop, price, round(gain(row, price), 2) if ticket else None,

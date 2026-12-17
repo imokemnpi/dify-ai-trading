@@ -61,6 +61,15 @@
         "max_length": 80
        },
        {
+        "variable": "currentStop",
+        "label": "直前の show で読んだ「今のSL」（move と close では必須）",
+        "type": "number",
+        "required": false,
+        "options": [],
+        "default": "",
+        "max_length": 48
+       },
+       {
         "variable": "stop",
         "label": "新しいSLの価格（move の時だけ）",
         "type": "number",
@@ -102,7 +111,7 @@
       "type": "code",
       "title": "送る形にする",
       "code_language": "python3",
-      "code": "import json\n\ndef main(action, signalId=None, stop=None, reason=None) -> dict:\n    return {\"json\": json.dumps({\"action\": action, \"signalId\": signalId, \"stop\": stop, \"reason\": reason}, ensure_ascii=False)}\n",
+      "code": "import json\n\ndef main(action, signalId=None, currentStop=None, stop=None, reason=None) -> dict:\n    return {\"json\": json.dumps({\"action\": action, \"signalId\": signalId, \"currentStop\": currentStop, \"stop\": stop, \"reason\": reason}, ensure_ascii=False)}\n",
       "variables": [
        {
         "variable": "action",
@@ -119,6 +128,14 @@
          "signalId"
         ],
         "value_type": "string"
+       },
+       {
+        "variable": "currentStop",
+        "value_selector": [
+         "start",
+         "currentStop"
+        ],
+        "value_type": "number"
        },
        {
         "variable": "stop",

@@ -327,7 +327,7 @@ def wish(at=T + timedelta(minutes=5), reply=None, chart=None, market=None, **kw)
             time.sleep(0.05)
     t = Thread(target=run) if reply else None
     if t: t.start()
-    got = s.take_position({"signalId": state()["signal_id"], "reason": "建値まで上げて守る", **kw}, market=market or (lambda x, d: chart or chart5(FLAT, FLAT)), now=at, wait=5 if reply else 0)
+    got = s.take_position({"signalId": state()["signal_id"], "currentStop": state()["sl"], "reason": "建値まで上げて守る", **kw}, market=market or (lambda x, d: chart or chart5(FLAT, FLAT)), now=at, wait=5 if reply else 0)
     if t: t.join()
     return got
 moves = lambda: [dict(m) for m in s.database().execute("select * from moves order by id")]
@@ -344,7 +344,10 @@ ok("not beyond the price", "近すぎる" in wish(action="move", stop=1.2842)["t
 ok("old EA", (quote(1.2842, T + timedelta(minutes=5), version="1.003"), "EAが古く" in wish(action="move", stop=1.285)["text"])[1] and not sentto())
 ok("MT4 off", (quote(1.2842, T + timedelta(minutes=5), ready="0"), "自動売買がオフ" in wish(action="move", stop=1.285)["text"])[1] and not sentto())
 quote(1.2842, T + timedelta(minutes=5))
-for name, kw in (("no reason", {"reason": ""}), ("no price", {"stop": None}), ("unknown position", {"signalId": "S1"}), ("unknown action", {"action": "open"})):
+got = wish(action="move", stop=1.285, currentStop=1.2869)
+ok("a decision on an old stop is stopped, and the state now is told", got["status"] == "refused" and "読んだ後にSLが変わっている" in got["text"] and "# 今の状態" in got["text"] and "今のSL 1.287" in got["text"] and not sentto())
+ok("closing too", "読んだ後にSLが変わっている" in wish(action="close", currentStop=1.2869)["text"] and not sentto())
+for name, kw in (("no stop read", {"currentStop": None}), ("no reason", {"reason": ""}), ("no price", {"stop": None}), ("unknown position", {"signalId": "S1"}), ("unknown action", {"action": "open"})):
     ok("bad wish: " + name, refused("invalid_request", lambda kw=kw: wish(**{"action": "move", "stop": 1.285, **kw})))
 wish(action="move", stop=1.285); c = sentto()[0]
 ok("the command is what the EA reads", c == ["modify", state()["order_id"], "2601", "1.28500", str(int((T + timedelta(minutes=5)).timestamp()))])
@@ -356,7 +359,10 @@ ok("no answer ends the wish", moves()[-1]["status"] == "failed")
 hold(1.2829); got = wish(action="move", stop=1.285, reply="error\ttoo_close_to_price\t")
 ok("MT4 refuses a move", got["status"] == "refused" and "近すぎる" in got["text"] and moves()[-1]["status"] == "failed")
 got = wish(action="move", stop=1.2845, reply="ok\t77")
+ok("the answer brings the state now", "# 今の状態" in got["text"] and "保有ポジション 1件" in got["text"])
 ok("a stop moves", got["status"] == "done" and "1.287 から 1.2845" in got["text"] and moves()[-1]["r"] == 1.05)
+ok("MT4's answer counts before its next report", "今のSL 1.2845" in got["text"] and state()["sl"] == 1.287)
+ok("so an overlapping run is stopped at once", "読んだ後にSLが変わっている" in wish(action="move", stop=1.2848, currentStop=1.287)["text"] and not sentto())
 quote(1.2842, T + timedelta(minutes=6), sl=1.2845)
 ok("then only further", "損失が減る方向" in wish(T + timedelta(minutes=6), action="move", stop=1.2850)["text"])
 out = T + timedelta(minutes=7)
@@ -384,6 +390,8 @@ shown = s.page.collect(s.database(), [], ["GBPUSD#"], T)["signals"][-1]
 ok("the page has it", shown["kept"] == 2.0 and shown["sl"] == 1.2845 and [m["new"] for m in shown["moves"]] == [1.2845])
 hold(1.284); got = wish(action="close", reply="ok\t77", market=closed_market)
 ok("closing is free, also while the plan holds and without candles", got["status"] == "done" and moves()[-1]["r"] == 0.5)
+ok("closed at once, before the next report", "保有ポジション 0件" in got["text"] and refused("invalid_request", lambda: wish(action="close")))
+hold(1.284)
 ok("but it needs a reason", refused("invalid_request", lambda: wish(action="close", reason="")))
 hold(1.284); ok("show without candles", "確かめられない" in wish(action="show", market=closed_market)["text"])
 ea(T + timedelta(minutes=5), line(state()["order_id"], 1, close=1.284), ready="0"); ok("no closing while MT4 is off", "自動売買がオフ" in wish(action="close")["text"] and not sentto())
