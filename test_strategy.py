@@ -83,6 +83,16 @@ ok("waiting for the other AI has a limit", refused("timed_out", lambda: s.market
 s.COLLECT_LOCK.release()
 s.SNAPSHOT["at"], fresh[0] = None, "stale"
 ok("old data refused", refused("market_data_stale", lambda: s.market("GBPUSD#", soon())))
+import inspect
+def paused(minutes, freshness="stale"):
+    seen = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    s.SNAPSHOT.update(at=time.monotonic(), charts=[{**CHART, "symbol": "GBPUSD#", "freshness": freshness, "captured_at": seen}])
+paused(20); ok("a plan can use data from before a short pause", s.plan_market("GBPUSD#", soon())["symbol"] == "GBPUSD#")
+ok("a trade cannot", refused("market_data_stale", lambda: s.market("GBPUSD#", soon())))
+paused(80); ok("too old for a plan too", refused("market_data_stale", lambda: s.plan_market("GBPUSD#", soon())))
+paused(2, "disconnected"); ok("other faults still stop a plan", refused("market_data_stale", lambda: s.plan_market("GBPUSD#", soon())))
+ok("only the plans use it", inspect.signature(s.make).parameters["market"].default is s.plan_market and inspect.signature(s.take_signal).parameters["market"].default is s.market)
+s.SNAPSHOT.update(at=None, charts=None)
 
 # --- signals: record only ---
 import signals as g

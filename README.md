@@ -37,6 +37,7 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 経験則の会議（`meetings.py`、`dify/meeting.yml`）：火〜土の6:45に動き、3銘柄合わせて決着した売買が10件溜まっていたら開く。経験則は3銘柄共通。2人が意見と案を出し、相手に反論してから全部の案に投票する。票はプログラムが数え、**2人とも採用としたものだけ**を経験則にして、毎回の方針づくりに渡す（10個まで）。今の経験則も毎回投票し直す。2人の発言がそろわなかったら何も決めず、次の朝にやり直す。決め方はナレッジ「FX 経験則の会議の指示」（控えは `knowledge-meeting/`）。
 - 方針の自動作成：`auto-plan.yml`。7:15から6時間ごと（7:15、13:15、19:15、1:15。月曜7:15〜土曜1:15）に、GBPUSD・USDJPY・GOLDの方針をClaudeとChatGPTで作る。時刻はDifyの画面で変えられる。市場が閉まっている回は、AIを呼ばずに終わる。ぜじの売買と振り返りも同じ3銘柄。
 - MT4の方向表示（`daily.py`）：方針を作るたびに、W1・D1・H4・H1の向きをMT4のパネルに出す。6時間10分で消える。
+- 方針づくりだけは、75分前までの相場データでも作る（ゴールドは毎日1時間の休みがあり、冬は日本時間の7:00〜8:00で、7:15の回と重なるため）。売買と価格チェックは新しいデータだけを使う。
 - 成績ページ（`page.py`、`page.html`、`dify/page.yml`）：月〜土の毎時25分に、今週のページ `FX-Trade-年-月日-月日.HTML` を `C:\FX-Analyzer\shared\log` に作り直す。AIは呼ばない。データは全部ファイルの中に入っているので、そのまま開ける。
 - 毎日の成績（`page.daily`、`dify/daily.yml`）：毎日0:08に、ページをGitHub（`running-history`）に載せてから、その日の成績とリンクをDiscordに送る。何もなかった日は送らない。ページを載せられなかった日は、リンクの代わりにその旨を書く。公開するページには、ぜじの返事を入れない。
   - 公開用のページはDifyのHTTPノードを文字として通る。初期値の上限1MBでは足りなくなるので、Difyの `.env` に `HTTP_REQUEST_NODE_MAX_TEXT_SIZE=10485760`（10MB）を入れてある。
@@ -53,4 +54,4 @@ Dify が定めた手順で、Claude と ChatGPT（Codex）に相場の方針を1
 - 最初の取り込み：`dify/install.py` を `dify-api-1` コンテナの中で動かす（使い方はファイルの先頭）。ナレッジを作り、`build.py` でIDを入れた `make-plan.yml` を取り込む。同じ名前のものがあれば何もしない。
 - 方針はAIごとに最新の1つだけが有効。新しい方針が期限切れになっても、前の方針には戻らない。
 - CodexもClaudeも、ファイルを読む・コマンドを動かす機能を止めて呼ぶ。使った形跡があれば答えを捨てる。
-- 作り直し：`docker build -t fx-strategy:19 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。
+- 作り直し：`docker build -t fx-strategy:20 .` → `docker rm -f fx-strategy` → `start.ps1`。テストは `test_strategy.py`。

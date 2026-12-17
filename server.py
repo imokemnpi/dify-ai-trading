@@ -58,6 +58,7 @@ CODEX_OFF = ("shell_tool", "unified_exec", "view_image", "code_mode_host", "apps
              "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "multi_agent",
              "goals", "tool_suggest", "skill_search", "skill_mcp_dependency_install", "sleep_tool")
 MAX_HOURS = 24
+PAUSE = timedelta(minutes=75)  # gold stops for an hour every day (7:00-8:00 in Japan in winter), right when the 7:15 plans are made
 SHORT = ("M5", "M15", "H1")  # the frames that get RSI and ATR, only for muse
 LOCKS = {name: Lock() for name in TRADERS}
 COLLECT_LOCK = Lock()
@@ -109,7 +110,7 @@ def left(deadline):
     return seconds
 
 
-def market(symbol, deadline):
+def market(symbol, deadline, old=None):
     """Collect once for both AIs: the second one waits for the first one's snapshot and uses it too."""
     if not COLLECT_LOCK.acquire(timeout=left(deadline)):
         raise PlanError(504, "timed_out")
@@ -124,11 +125,17 @@ def market(symbol, deadline):
     chart = next((c for c in charts if c["symbol"] == symbol), None)
     if chart is None:
         raise PlanError(404, "unknown_symbol")
-    if chart["freshness"] != "ready":
+    paused = old and chart["freshness"] == "stale" and datetime.now(timezone.utc) - datetime.fromisoformat(chart["captured_at"]) <= old
+    if chart["freshness"] != "ready" and not paused:
         raise PlanError(503, "market_data_stale", str(chart.get("captured_at")))
     if any(not chart["bars"].get(frame) for frame in BARS):
         raise PlanError(503, "bars_missing")
     return chart
+
+
+def plan_market(symbol, deadline):
+    """Plans rest on the higher frames, so the last data from before a short pause is good enough. Trades still need fresh data."""
+    return market(symbol, deadline, PAUSE)
 
 
 def market_text(chart, now, frames=BARS, extra=()):
@@ -287,7 +294,7 @@ def database():
     return db
 
 
-def make(body, ask=ask, market=market, now=None):
+def make(body, ask=ask, market=plan_market, now=None):
     symbol, trader, instructions = body.get("symbol"), body.get("trader"), body.get("instructions")
     if symbol not in SYMBOLS or trader not in TRADERS or not isinstance(instructions, str) or len(instructions) < 500:
         raise PlanError(400, "invalid_request", "symbol, trader and instructions (500+ characters) are needed")
