@@ -1,6 +1,6 @@
 """Looking after open positions: muse may move a stop or close early, within limits that are checked here.
 
-A stop moves only to the side where less is lost, and only after the trade has once been ahead by MOVE_FROM times its first risk.
+A stop moves only to the side where less is lost; when to move it is up to muse (the user wants it to be able to make mistakes).
 Closing early needs a broken plan. R always counts from the first stop, so the numbers stay comparable. What the trade would have
 done without any of this is worked out later from the 5-minute candles ("kept"), so the AIs can judge whether it helped."""
 import json
@@ -9,7 +9,6 @@ from datetime import datetime
 import orders
 import signals
 
-MOVE_FROM = 1.0  # R
 NEEDS_EA = 1.004  # the first version that can move a stop
 WORDS = {"buy": "買い", "sell": "売り"}
 AGAINST = {"buy": "sell_only", "sell": "buy_only"}
@@ -66,9 +65,7 @@ def show(db, charts, seen, now):
         if waiting(db, row):
             out.append("- 前の指示の返事を待っている。今は何も送らない")
             continue
-        if (row["best"] or 0) < MOVE_FROM - 1e-9:
-            out.append(f"- SL：まだ動かせない（含み益が{MOVE_FROM:g}Rに届いてから）")
-        elif quote:
+        if quote:
             now_at, last = room(row, quote)
             free = last > now_at if row["action"] == "buy" else last < now_at
             out.append(f"- SL：動かせる。今の {now_at} より有利で、{last:.{quote['digits']}f} の手前まで" if free else "- SL：今は動かせる幅がない")
@@ -97,8 +94,6 @@ def problems(db, row, kind, stop, known, seen, now):
     bad, buy, (now_at, last) = [], row["action"] == "buy", room(row, quote)
     if seen["version"] < NEEDS_EA:
         bad.append("MT4のEAが古く、SLを動かせない（ぽがEAを入れ替えるまで待つ）")
-    if (row["best"] or 0) < MOVE_FROM - 1e-9:
-        bad.append(f"含み益がまだ{MOVE_FROM:g}Rに届いていない（これまでの最高 {row['best'] or 0:+.2f}R）")
     if stop <= now_at if buy else stop >= now_at:
         bad.append(f"SLは損失が減る方向にだけ動かせる（今のSL {now_at}）")
     if stop >= last if buy else stop <= last:
