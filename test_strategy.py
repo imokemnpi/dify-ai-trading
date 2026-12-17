@@ -328,6 +328,17 @@ def long5():
 shown = s.show_market("GBPUSD#", market=lambda x, d: long5(), now=T)["text"]
 ok("muse gets them on the short frames", shown.count("RSI14,ATR14") == 3 and "短期の目安" in shown and "M5 RSI " in shown and "pips" in shown.split("### W1")[0])
 ok("every short row has them", all(len(r.split(",")) == 9 for r in shown.split("### M5")[1].split("\n\n")[0].splitlines()[1:]))
+def zig(*closes, **kw): return [{**b, "is_closed": True, "open_time": f"2026-12-16T{i // 12:02}:{i % 12 * 5:02}:00+00:00"} for i, b in enumerate(wave(closes))]
+hill = zig(*range(1, 11), 9, 8, 7, 6, 7, 8, 9)
+ok("turns", ind.swings(hill, "high") == [9] and ind.swings(hill, "low") == [13])
+ok("a turn needs three bars after it", ind.swings(hill[:12], "high") == [] and ind.swings(hill[:13], "high") == [9])
+ok("the open candle is no proof", ind.swings([*hill[:12], {**hill[12], "is_closed": False}], "high") == [])
+ok("a turn that was passed is left out", "高値 なし／" in ind.told("M5", zig(*range(1, 11), 9, 8, 7, 6, 8, 10, 12), [None] * 17)[0] and "00:45 11／" in ind.told("M5", hill, [None] * 17)[0])
+two = zig(*range(1, 11), 9, 8, 7, 8, 9, 10, 11, 10, 9, 8); weak = [50] * 20; weak[9], weak[16] = 70, 60
+ok("divergence", ind.divergence(two, weak, "high") == (9, 16) and "上げの勢いが弱い（高値 11 → 12、RSI 70.0 → 60.0）" in ind.told("M5", two, weak)[1])
+weak[16] = 75; ok("no divergence when the RSI goes along", ind.divergence(two, weak, "high") is None and ind.told("M5", two, weak)[1].endswith("なし"))
+weak[16] = 60; ok("an old one does not count", ind.divergence(two, weak, "high", recent=3) is None)
+ok("muse reads both", all(w in shown for w in ("M5 直近の折り返し", "M15 直近の折り返し", "M15 RSIのダイバージェンス")))
 ok("the plans do not change", "RSI" not in s.market_text(long5(), T))
 
 # ---- looking after open positions: sold at 1.285, first stop 1.287 (1R = 0.002), target 1.281
@@ -352,6 +363,8 @@ hold(1.284)
 ok("the best R so far is kept", state()["best"] == 0.5 and state()["sl"] == 1.287)
 got = wish(action="show")
 ok("show", state()["signal_id"] in got["text"] and "+0.50R" in got["text"] and "SL：動かせる" in got["text"] and "途中決済：できる。方針は崩れていない" in got["text"] and not moves() and not sentto())
+got = wish(action="show", chart=long5())["text"]
+ok("the stop measured by the ATR", "今の価格からSLまで 30.0pips、利確まで 30.0pips（M15のATR 20.0pipsの 1.5倍と 1.5倍" in got)
 hold(1.286); got = wish(action="move", stop=1.2865, reply="ok\t77")
 ok("a stop may move at any time, also while losing", got["status"] == "done" and moves()[-1]["r"] == -0.5)
 hold(1.2829); quote(1.2842, T + timedelta(minutes=5))

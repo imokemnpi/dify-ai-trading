@@ -135,14 +135,17 @@ def market_text(chart, now, frames=BARS, extra=()):
     """The candles as small tables (oldest first) and the user's hand-drawn lines with their age."""
     out = [f"銘柄 {chart['symbol']} / 観測時刻（UTC） {chart['captured_at']} / 現在値 {price(chart)}"]
     pip = signals.PIPS[chart["symbol"]]
-    added = {}
+    added, words = {}, []
     for frame in extra:
         bars = chart["bars"][frame][::-1]
+        if frame != "H1":
+            words += indicators.told(frame, bars, indicators.rsi(bars))
         added[frame] = {b["open_time"]: ["-" if r is None else f"{r:.1f}", "-" if a is None else f"{a / pip:.1f}"]
                         for b, r, a in zip(bars, indicators.rsi(bars), indicators.atr(bars))}
     if added:
         out.append("短期の目安（形成中の足を含む）：" + "、".join(
             f"{frame} RSI {found[0]}・ATR {found[1]}pips" for frame in extra for found in [added[frame][chart["bars"][frame][0]["open_time"]]]))
+        out += words
     for frame, count in frames.items():
         out += [f"\n### {frame}（古い順。時刻UTC,始値,高値,安値,終値,21SMA,75SMA{',RSI14,ATR14（pips）' if frame in added else ''}。最後の行は形成中のことがある）"]
         for bar in reversed(chart["bars"][frame][:count]):

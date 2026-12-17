@@ -6,6 +6,7 @@ done without any of this is worked out later from the 5-minute candles ("kept"),
 import json
 from datetime import datetime
 
+import indicators
 import orders
 import signals
 
@@ -52,6 +53,16 @@ def room(row, quote):
     return row["sl"] or row["stop"], quote["bid"] - quote["gap"] if row["action"] == "buy" else quote["ask"] + quote["gap"]
 
 
+def widths(row, price, chart):
+    """How far the stop and the target are, measured by how much the price moves in one candle."""
+    pip, found = signals.PIPS[row["symbol"]], []
+    for frame in ("M15", "H1"):
+        size = indicators.atr(chart["bars"][frame][::-1])[-1]
+        if size:
+            found.append(f"{frame}のATR {size / pip:.1f}pipsの {abs(price - row['sl']) / size:.1f}倍と {abs(row['target'] - price) / size:.1f}倍")
+    return [f"- 今の価格からSLまで {abs(price - row['sl']) / pip:.1f}pips、利確まで {abs(row['target'] - price) / pip:.1f}pips（" + "、".join(found) + "）"] if found else []
+
+
 def waiting(db, row):
     return db.execute("SELECT 1 FROM moves WHERE signal_id=? AND status='sent'", (row["signal_id"],)).fetchone()
 
@@ -69,6 +80,7 @@ def show(db, charts, seen, now):
         if ticket:
             out.append(f"- 今の価格 {ticket['close']}、含み損益 {gain(row, ticket['close']):+.2f}R（{ticket['money']:+,.0f} {seen['currency']}）、"
                        f"これまでの最高 {row['best'] or 0:+.2f}R")
+            out += widths(row, ticket["close"], known[0]) if known else []
         out += [f"- 入った理由：{row['reason']}", *orders.story(db, row["signal_id"])]
         if waiting(db, row):
             out.append("- 前の指示の返事を待っている。今は何も送らない")
