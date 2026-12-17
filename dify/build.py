@@ -334,6 +334,13 @@ def post(id, x, y, title, path):
     return dict(made, position={"x": x, "y": y}, positionAbsolute={"x": x, "y": y}, data={**made["data"], "url": "http://fx-strategy:8090" + path})
 
 
+def plain(x, title, path):
+    """A call that needs nothing from us."""
+    made = post("x", x, 300, title, path)
+    made["data"]["body"]["data"][0]["value"] = "{}"
+    return made
+
+
 NINE = [a + i for i in "123" for a in ("claude", "codex", "summary")]
 review_nodes = [
     # 6:30 in Japan, Tuesday to Saturday: the New York day is nearly over, and the next plans are made at 7:15.
@@ -402,8 +409,7 @@ write("meeting.yml", "[claude・chatgpt] FX 経験則の会議（自動・3銘�
 page_nodes = [
     node("start", 40, 300, type="trigger-schedule", title="月〜土の毎時25分（日本時間）", mode="cron", frequency=None,
          cron_expression="25 * * * 1-6", visual_config=None, timezone="Asia/Tokyo"),
-    node("collect", 340, 300, type="template-transform", title="頼む内容（空）", template="{}", variables=[]),
-    dict(post("output", 640, 300, "成績ページを作り直す", "/page"), id="make"),
+    dict(plain(640, "成績ページを作り直す", "/page"), id="make"),
     node("show", 940, 300, type="code", title="結果を読む", code_language="python3", code=TEXT,
          variables=[{"variable": "status", "value_selector": ["make", "status_code"], "value_type": "number"},
                     {"variable": "body", "value_selector": ["make", "body"], "value_type": "string"}],
@@ -411,7 +417,7 @@ page_nodes = [
     node("end", 1240, 300, type="end", title="できたページ", outputs=[{"variable": "text", "value_selector": ["show", "text"], "value_type": "string"},
                                                              {"variable": "ok", "value_selector": ["show", "ok"], "value_type": "number"}])]
 write("page.yml", "[自動] FX 成績ページ", "毎時25分に、今週の成績のHTMLを作り直す。AIは呼ばず、注文も出さない。", "📊", page_nodes,
-      (("start", "collect"), ("collect", "make"), ("make", "show"), ("show", "end")))
+      (("start", "make"), ("make", "show"), ("show", "end")))
 
 # ---- every day at 0:08: the page to GitHub, then the day's result and the link to Discord
 PAGES = "https://api.github.com/repos/imokemnpi/running-history/contents/"
@@ -477,8 +483,7 @@ def notice(file, name, about, icon, when, cron, ask, path, condition, sender):
     """A workflow that asks fx-strategy for a text by the clock and posts it to Discord when there is something to say."""
     write(file, name, about, icon, [
         node("start", 40, 300, type="trigger-schedule", title=when, mode="cron", frequency=None, cron_expression=cron, visual_config=None, timezone="Asia/Tokyo"),
-        node("collect", 340, 300, type="template-transform", title="頼む内容（空）", template="{}", variables=[]),
-        dict(post("output", 640, 300, ask, path), id="made"),
+            dict(plain(640, ask, path), id="made"),
         code("message", 940, "結果を読む", TELL, [("status", ["made", "status_code"], "number"), ("body", ["made", "body"], "string")],
              [("text", "string"), ("send", "number")]),
         node("any", 1240, 300, type="if-else", title=condition, cases=[{"case_id": "true", "id": "true", "logical_operator": "and", "conditions": [
@@ -487,7 +492,7 @@ def notice(file, name, about, icon, when, cron, ask, path, condition, sender):
         dict(code("sent", 1840, "送れたか確かめる", SENT, [("answer", ["discord", "text"], "string"), ("text", ["message", "text"], "string")], [("text", "string")])),
         node("end", 2140, 220, type="end", title="送った文章", outputs=[{"variable": "text", "value_selector": ["sent", "text"], "value_type": "string"}]),
         node("quiet", 1540, 460, type="end", title="送らずに終わる", outputs=[{"variable": "text", "value_selector": ["message", "text"], "value_type": "string"}])],
-        (("start", "collect"), ("collect", "made"), ("made", "message"), ("message", "any"), ("any", "discord", "true"), ("any", "quiet", "false"),
+        (("start", "made"), ("made", "message"), ("message", "any"), ("any", "discord", "true"), ("any", "quiet", "false"),
          ("discord", "sent"), ("sent", "end")),
         secrets=(("DISCORD_WEBHOOK", "送り先のDiscordのWebhook URL"),),
         dependencies=[{"type": "marketplace", "value": {"marketplace_plugin_unique_identifier": DISCORD}}])
@@ -501,15 +506,14 @@ notice("moves.yml", "[自動] FX 急変アラート（Discord）", "5分ごと�
 daily_nodes = [
     node("start", 40, 300, type="trigger-schedule", title="毎日 0:08（日本時間）", mode="cron", frequency=None,
          cron_expression="8 0 * * *", visual_config=None, timezone="Asia/Tokyo"),
-    node("collect", 340, 300, type="template-transform", title="頼む内容（空）", template="{}", variables=[]),
-    dict(post("output", 640, 300, "成績ページを作り直す", "/page"), id="make"),
+    dict(plain(640, "成績ページを作り直す", "/page"), id="make"),
     github("list", 940, "GitHubにあるページを調べる", "get", PAGES),
     code("old", 1240, "前の版を探す", OLD, [("status", ["make", "status_code"], "number"), ("body", ["make", "body"], "string"),
                                        ("listed", ["list", "body"], "string")], [("file", "string"), ("body", "string")]),
     node("public", 1540, 300, **{**http("x", 0, "公開用のページを用意する", "x")["data"], "url": "http://fx-strategy:8090/page/public",
          "body": {"type": "raw-text", "data": [{"id": "b", "key": "", "type": "text", "value": "{{#old.body#}}"}]}}),
     github("put", 1840, "GitHubにページを載せる", "put", PAGES + "{{#old.file#}}", "{{#public.body#}}"),
-    dict(post("output", 2140, 300, "その日の成績をまとめる", "/daily"), id="daily"),
+    dict(plain(2140, "その日の成績をまとめる", "/daily"), id="daily"),
     code("message", 2440, "文章にリンクを付ける", MESSAGE, [("status", ["daily", "status_code"], "number"), ("body", ["daily", "body"], "string"),
          ("put", ["put", "status_code"], "number"), ("file", ["old", "file"], "string")], [("text", "string"), ("send", "number")]),
     node("any", 2740, 300, type="if-else", title="何かあった日だけ送る", cases=[{"case_id": "true", "id": "true", "logical_operator": "and", "conditions": [
@@ -519,7 +523,7 @@ daily_nodes = [
     node("end", 3640, 220, type="end", title="送った文章", outputs=[{"variable": "text", "value_selector": ["sent", "text"], "value_type": "string"}]),
     node("quiet", 3040, 460, type="end", title="送らずに終わる", outputs=[{"variable": "text", "value_selector": ["message", "text"], "value_type": "string"}])]
 write("daily.yml", "[自動] FX 日次成績（Discord）", "毎日0:08に、成績ページをGitHubに載せ、その日の成績とリンクをDiscordに送る。AIは呼ばず、注文も出さない。", "📣", daily_nodes,
-      (("start", "collect"), ("collect", "make"), ("make", "list"), ("list", "old"), ("old", "public"), ("public", "put"), ("put", "daily"), ("daily", "message"),
+      (("start", "make"), ("make", "list"), ("list", "old"), ("old", "public"), ("public", "put"), ("put", "daily"), ("daily", "message"),
        ("message", "any"), ("any", "discord", "true"), ("any", "quiet", "false"), ("discord", "sent"), ("sent", "end")),
       secrets=(("GITHUB_TOKEN", "running-history だけの鍵。Contents は Read and write"), ("DISCORD_WEBHOOK", "送り先のDiscordのWebhook URL")),
       dependencies=[{"type": "marketplace", "value": {"marketplace_plugin_unique_identifier": DISCORD}}])

@@ -75,30 +75,6 @@
      }
     },
     {
-     "id": "collect",
-     "type": "custom",
-     "position": {
-      "x": 340,
-      "y": 300
-     },
-     "positionAbsolute": {
-      "x": 340,
-      "y": 300
-     },
-     "width": 244,
-     "height": 90,
-     "sourcePosition": "right",
-     "targetPosition": "left",
-     "data": {
-      "desc": "",
-      "selected": false,
-      "type": "template-transform",
-      "title": "頼む内容（空）",
-      "template": "{}",
-      "variables": []
-     }
-    },
-    {
      "id": "make",
      "type": "custom",
      "position": {
@@ -133,7 +109,7 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.output#}}"
+         "value": "{}"
         }
        ]
       },
@@ -442,7 +418,7 @@
          "id": "b",
          "key": "",
          "type": "text",
-         "value": "{{#collect.output#}}"
+         "value": "{}"
         }
        ]
       },
@@ -737,30 +713,15 @@
    ],
    "edges": [
     {
-     "id": "start-collect",
+     "id": "start-make",
      "source": "start",
-     "sourceHandle": "source",
-     "target": "collect",
-     "targetHandle": "target",
-     "type": "custom",
-     "zIndex": 0,
-     "data": {
-      "sourceType": "trigger-schedule",
-      "targetType": "template-transform",
-      "isInIteration": false,
-      "isInLoop": false
-     }
-    },
-    {
-     "id": "collect-make",
-     "source": "collect",
      "sourceHandle": "source",
      "target": "make",
      "targetHandle": "target",
      "type": "custom",
      "zIndex": 0,
      "data": {
-      "sourceType": "template-transform",
+      "sourceType": "trigger-schedule",
       "targetType": "http-request",
       "isInIteration": false,
       "isInLoop": false
