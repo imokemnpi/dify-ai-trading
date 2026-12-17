@@ -397,14 +397,14 @@ def place(result, command, wait):
 
 def take_position(body, market=market, now=None, wait=15):
     """Show the open positions, or move one stop, or close one."""
-    action, number = body.get("action"), positions.wanted(body)
+    action = body.get("action")
     if action not in ("show", "move", "close"):
         raise PlanError(400, "invalid_request", "action は show / move / close")
     deadline, now, charts = time.monotonic() + TOTAL_SECONDS, now or datetime.now(timezone.utc), {}
     with signals.LOCK, closing(database()) as db, db:
         orders.sync(db, now)
-        rows = positions.held(db)
-    for symbol in {r["symbol"] for r in rows if action == "show" or action == "close" and r["signal_id"] == number}:
+        rows = positions.held(db) if action == "show" else []
+    for symbol in {r["symbol"] for r in rows}:
         try:
             chart = with_m5(symbol, deadline, market)
             charts[symbol] = chart, price(chart)
@@ -414,8 +414,7 @@ def take_position(body, market=market, now=None, wait=15):
         orders.sync(db, now)
         if action == "show":
             return positions.show(db, charts, orders.report(), now)
-        symbol = next((r["symbol"] for r in positions.held(db) if r["signal_id"] == number), None)
-        result = positions.request(db, body, charts.get(symbol), orders.report(), now)
+        result = positions.request(db, body, orders.report(), now)
     if "error" in result:
         raise PlanError(400, "invalid_request", result["error"])
     return tell(result, wait) if result["command"] else {k: result[k] for k in ("status", "text")}

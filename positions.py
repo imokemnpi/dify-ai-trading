@@ -1,7 +1,7 @@
 """Looking after open positions: muse may move a stop or close early, within limits that are checked here.
 
-A stop moves only to the side where less is lost; when to move it is up to muse (the user wants it to be able to make mistakes).
-Closing early needs a broken plan. R always counts from the first stop, so the numbers stay comparable. What the trade would have
+A stop moves only to the side where less is lost; when to move it, and when to close early, is up to muse
+(the user wants it to be able to make mistakes). R always counts from the first stop, so the numbers stay comparable. What the trade would have
 done without any of this is worked out later from the 5-minute candles ("kept"), so the AIs can judge whether it helped."""
 import json
 from datetime import datetime
@@ -70,12 +70,11 @@ def show(db, charts, seen, now):
             free = last > now_at if row["action"] == "buy" else last < now_at
             out.append(f"- SL：動かせる。今の {now_at} より有利で、{last:.{quote['digits']}f} の手前まで" if free else "- SL：今は動かせる幅がない")
         why_out = broken(db, row, *known, now) if known else None
-        out.append("- 途中決済：" + ("相場データを読めず、方針が崩れたか確かめられないので、できない" if why_out is None else
-                                 f"**できる（{why_out}）**" if why_out else "できない（方針は崩れていない）"))
+        out.append("- 途中決済：できる。方針は" + ("、相場データを読めず確かめられない" if why_out is None else f"**崩れた（{why_out}）**" if why_out else "崩れていない"))
     return {"text": "\n".join(out if rows else [*out, "見直すものはありません。"]), "count": len(rows)}
 
 
-def problems(db, row, kind, stop, known, seen, now):
+def problems(db, row, kind, stop, seen, now):
     """The reasons this wish is refused (empty = allowed)."""
     why, quote = orders.offline(seen, now), (seen or {"symbols": {}})["symbols"].get(row["symbol"])
     if why:
@@ -87,10 +86,7 @@ def problems(db, row, kind, stop, known, seen, now):
     if not live(row, seen) or not quote:
         return ["MT4にこのポジションが見つからない（決着したばかりかもしれない）"]
     if kind == "close":
-        if not known:
-            return ["相場データを読めず、方針が崩れたか確かめられない"]
-        return [] if broken(db, row, *known, now) else [
-            "方針が崩れていない。途中で決済できるのは、やめる条件が成立した時か、同じAIの新しい方針が反対の向きだけになった時"]
+        return []
     bad, buy, (now_at, last) = [], row["action"] == "buy", room(row, quote)
     if seen["version"] < NEEDS_EA:
         bad.append("MT4のEAが古く、SLを動かせない（ぽがEAを入れ替えるまで待つ）")
@@ -101,7 +97,7 @@ def problems(db, row, kind, stop, known, seen, now):
     return bad
 
 
-def request(db, body, known, seen, now):
+def request(db, body, seen, now):
     """Write one wish down. Returns what muse is told, and the command when it is allowed."""
     kind, stop, reason = {"move": "modify", "close": "close"}.get(body.get("action")), body.get("stop"), body.get("reason")
     if not kind or not isinstance(reason, str) or not 5 <= len(reason.strip()) <= 2000:
@@ -113,7 +109,7 @@ def request(db, body, known, seen, now):
         return {"error": "その番号の保有ポジションはない。show で出る S から始まる番号を signalId に入れる"}
     quote, ticket = (seen or {"symbols": {}})["symbols"].get(row["symbol"]), live(row, seen)
     stop = round(float(stop), quote["digits"] if quote else 5) if kind == "modify" else None
-    bad, before = problems(db, row, kind, stop, known, seen, now), row["sl"] or row["stop"]
+    bad, before = problems(db, row, kind, stop, seen, now), row["sl"] or row["stop"]
     price = ticket["close"] if ticket else None
     number = db.execute("INSERT INTO moves(created, signal_id, kind, old, new, price, r, reason, status, error) VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (now.isoformat(), row["signal_id"], kind, before, stop, price, round(gain(row, price), 2) if ticket else None,
