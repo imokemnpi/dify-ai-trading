@@ -121,7 +121,7 @@ def daily(db, now):
     plans = count("SELECT COUNT(*) FROM plans WHERE created>=? AND created<?")
     lines = [f"📊 **{day:%m/%d}（{'月火水木金土日'[day.weekday()]}）のデモ売買**" + ("　途中まで" if now < day + timedelta(days=1) else ""),
              f"結果：{total(today)}" + (f" / {signed(sum(money), '円')}" if money else "") + f"　{wins(today)}" if today else "結果：決着した売買なし",
-             f"ぜじの注文 {orders_}件・見送り {skips}件"]
+             f"museの注文 {orders_}件・見送り {skips}件"]
     lines += [f"・{name(r)} {ENDS.get(r['result'], '終了')} {signed(r['r'], 'R', 2)}（{TRADERS[r['trader']]}の方針）" for r in today[:15]]
     for result, title in (("entered", "保有中"), ("waiting", "約定待ち")):
         live = [name(r) for r in rows if r["result"] == result]
