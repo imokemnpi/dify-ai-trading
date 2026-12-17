@@ -455,8 +455,49 @@ SENT = '''def main(answer: str, text: str) -> dict:
     return {"text": text}
 '''
 DISCORD = "langgenius/discord:0.0.11@c1faacfb6400703b4fa119fabf2d2729bfe64b90f18255ad2ce9ac431193f2cc"
+TELL = '''import json
+
+def main(status: int, body: str) -> dict:
+    if status != 200:
+        raise ValueError("文章を作れませんでした：" + body[:200])
+    data = json.loads(body)
+    return {"text": data["text"], "send": data["send"]}
+'''
 code = lambda id, x, title, source, variables, outputs: node(id, x, 300, type="code", title=title, code_language="python3", code=source,
     variables=[{"variable": v, "value_selector": s, "value_type": t} for v, s, t in variables], outputs={k: {"type": t, "children": None} for k, t in outputs})
+def discord(x, name):
+    return node("discord", x, 220, type="tool", title="Discordに送る", provider_id="langgenius/discord/discord", provider_type="builtin",
+         provider_name="langgenius/discord/discord", tool_name="discord_webhook", tool_label="Discord Webhook", tool_description="", is_team_authorization=True,
+         plugin_id="langgenius/discord", plugin_unique_identifier=DISCORD, tool_node_version="2", paramSchemas=[], params={}, output_schema=None,
+         tool_parameters={"content": {"type": "mixed", "value": "{{#message.text#}}"}, "username": {"type": "mixed", "value": name}},
+         tool_configurations={"webhook_url": {"type": "mixed", "value": "{{#env.DISCORD_WEBHOOK#}}"}})
+
+
+def notice(file, name, about, icon, when, cron, ask, path, condition, sender):
+    """A workflow that asks fx-strategy for a text by the clock and posts it to Discord when there is something to say."""
+    write(file, name, about, icon, [
+        node("start", 40, 300, type="trigger-schedule", title=when, mode="cron", frequency=None, cron_expression=cron, visual_config=None, timezone="Asia/Tokyo"),
+        node("collect", 340, 300, type="template-transform", title="頼む内容（空）", template="{}", variables=[]),
+        dict(post("output", 640, 300, ask, path), id="made"),
+        code("message", 940, "結果を読む", TELL, [("status", ["made", "status_code"], "number"), ("body", ["made", "body"], "string")],
+             [("text", "string"), ("send", "number")]),
+        node("any", 1240, 300, type="if-else", title=condition, cases=[{"case_id": "true", "id": "true", "logical_operator": "and", "conditions": [
+            {"id": "c", "varType": "number", "variable_selector": ["message", "send"], "comparison_operator": "=", "value": "1"}]}]),
+        discord(1540, sender),
+        dict(code("sent", 1840, "送れたか確かめる", SENT, [("answer", ["discord", "text"], "string"), ("text", ["message", "text"], "string")], [("text", "string")])),
+        node("end", 2140, 220, type="end", title="送った文章", outputs=[{"variable": "text", "value_selector": ["sent", "text"], "value_type": "string"}]),
+        node("quiet", 1540, 460, type="end", title="送らずに終わる", outputs=[{"variable": "text", "value_selector": ["message", "text"], "value_type": "string"}])],
+        (("start", "collect"), ("collect", "made"), ("made", "message"), ("message", "any"), ("any", "discord", "true"), ("any", "quiet", "false"),
+         ("discord", "sent"), ("sent", "end")),
+        secrets=(("DISCORD_WEBHOOK", "送り先のDiscordのWebhook URL"),),
+        dependencies=[{"type": "marketplace", "value": {"marketplace_plugin_unique_identifier": DISCORD}}])
+
+
+# Ten minutes after the plans: three symbols take one to a few minutes.
+notice("directions.yml", "[自動] FX 方向予測（Discord）", "方針づくりの10分後に、2人の方向（W1・D1・H4・H1）をDiscordに送る。作れなかった銘柄も書く。AIは呼ばない。", "🧭",
+       "7:25 から6時間ごと（日本時間）", "25 1,7,13,19 * * 1-6", "2人の方向をまとめる", "/directions", "市場が開いている時だけ送る", "FX 方向予測")
+notice("moves.yml", "[自動] FX 急変アラート（Discord）", "5分ごとに値動きを調べ、急に動いた時だけDiscordに送る。AIは呼ばない。", "⚡",
+       "5分ごと（月〜土）", "1-56/5 * * * 1-6", "急な値動きを探す", "/moves", "急に動いた時だけ送る", "FX 急変アラート")
 daily_nodes = [
     node("start", 40, 300, type="trigger-schedule", title="毎日 0:08（日本時間）", mode="cron", frequency=None,
          cron_expression="8 0 * * *", visual_config=None, timezone="Asia/Tokyo"),
@@ -473,11 +514,7 @@ daily_nodes = [
          ("put", ["put", "status_code"], "number"), ("file", ["old", "file"], "string")], [("text", "string"), ("send", "number")]),
     node("any", 2740, 300, type="if-else", title="何かあった日だけ送る", cases=[{"case_id": "true", "id": "true", "logical_operator": "and", "conditions": [
         {"id": "c", "varType": "number", "variable_selector": ["message", "send"], "comparison_operator": "=", "value": "1"}]}]),
-    node("discord", 3040, 220, type="tool", title="Discordに送る", provider_id="langgenius/discord/discord", provider_type="builtin",
-         provider_name="langgenius/discord/discord", tool_name="discord_webhook", tool_label="Discord Webhook", tool_description="", is_team_authorization=True,
-         plugin_id="langgenius/discord", plugin_unique_identifier=DISCORD, tool_node_version="2", paramSchemas=[], params={}, output_schema=None,
-         tool_parameters={"content": {"type": "mixed", "value": "{{#message.text#}}"}, "username": {"type": "mixed", "value": "FX 日次成績"}},
-         tool_configurations={"webhook_url": {"type": "mixed", "value": "{{#env.DISCORD_WEBHOOK#}}"}}),
+    discord(3040, "FX 日次成績"),
     dict(code("sent", 3340, "送れたか確かめる", SENT, [("answer", ["discord", "text"], "string"), ("text", ["message", "text"], "string")], [("text", "string")])),
     node("end", 3640, 220, type="end", title="送った文章", outputs=[{"variable": "text", "value_selector": ["sent", "text"], "value_type": "string"}]),
     node("quiet", 3040, 460, type="end", title="送らずに終わる", outputs=[{"variable": "text", "value_selector": ["message", "text"], "value_type": "string"}])]

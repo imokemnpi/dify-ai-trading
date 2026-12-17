@@ -589,6 +589,45 @@ def day_text(body, now=None):
         return page.daily(db, now or datetime.now(timezone.utc))
 
 
+ARROWS = {"up": "↑", "down": "↓", "neutral": "→"}
+
+
+def directions_text(body, now=None):
+    """For Discord, some minutes after the plans: both AIs' directions, and which plan is missing. Nothing on a closed market."""
+    now = now or datetime.now(timezone.utc)
+    with closing(database()) as db:
+        rows = db.execute("SELECT * FROM plans WHERE created>? AND created<=? ORDER BY created",
+                          ((now - timedelta(minutes=30)).isoformat(), now.isoformat())).fetchall()
+    if not rows and orders.weekend(now):
+        return {"text": "市場が閉まっているので送らない", "send": 0}
+    found = {(r["trader"], r["symbol"]): json.loads(r["plan"]) for r in rows}
+    out = [f"🧭 方向予測を更新（{now.astimezone(daily.JST):%m/%d %H:%M} JST）"]
+    for trader, name in (("claude", "Claude"), ("codex", "ChatGPT")):
+        out += ["", f"**{name}**"]
+        for symbol in SYMBOLS:
+            plan = found.get((trader, symbol))
+            if plan is None:
+                out.append(f"`{symbol:<8}` 今回は作れませんでした")
+                continue
+            why = plan["scenario"].split("。")[0].replace("\n", " ")
+            out += [f"`{symbol:<8}` " + " ".join(k + ARROWS[plan["directions"][k]] for k in ("W1", "D1", "H4", "H1")),
+                    "> " + (why if len(why) <= 120 else why[:119] + "…")]
+    return {"text": "\n".join(out)[:1900], "send": 1}
+
+
+def moves_text(body, fetch=fetch):
+    """For Discord, every 5 minutes: the sharp moves since the last look. fx-analyzer judges them, as it did for n8n."""
+    deadline = time.monotonic() + 80
+    if not COLLECT_LOCK.acquire(timeout=left(deadline)):
+        raise PlanError(504, "timed_out")
+    try:
+        fetch("/collect", post=True, seconds=left(deadline))
+    finally:
+        COLLECT_LOCK.release()
+    got = fetch("/market-moves/check", post=True, seconds=left(deadline))
+    return {"text": ("⚡ 急な値動き\n" + got["message"])[:1900] if got["count"] else "急な値動きなし", "send": int(got["count"] > 0)}
+
+
 def show_feedback(symbol, market=market):
     known(symbol)
     with closing(database()) as db:
@@ -622,7 +661,7 @@ def take_reply(body, now=None):
             raise PlanError(400, "invalid_request", str(error)) from error
 
 
-POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/positions": take_position, "/replies": take_reply, "/page": make_page, "/page/public": public_page, "/daily": day_text,
+POSTS = {"/plan": lambda body: make(body), "/signals": take_signal, "/positions": take_position, "/replies": take_reply, "/page": make_page, "/page/public": public_page, "/daily": day_text, "/directions": directions_text, "/moves": moves_text,
          "/review": lambda body: review(body), "/review/summary": lambda body: review({**body, "trader": None}),
          **{"/meeting/" + stage: lambda body, stage=stage: meeting(stage, body) for stage in ("propose", "vote", "close")}}
 

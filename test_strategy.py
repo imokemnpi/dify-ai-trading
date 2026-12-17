@@ -232,7 +232,7 @@ ok("a reply", "受け取りました" in s.take_reply({"kind": "report", "text":
 ok("bad replies", all(refused("invalid_request", lambda b=b: s.take_reply(b, NOW)) for b in ({"kind": "order", "text": "x"}, {"kind": "idea"}, {"kind": "idea", "text": 5}, {"kind": "idea", "text": "x" * 2001})))
 for _ in range(m.MAX_REPLIES - 1): s.take_reply({"kind": "idea", "text": "x"}, NOW)
 ok("replies have a daily limit", refused("invalid_request", lambda: s.take_reply({"kind": "idea", "text": "x"}, NOW)) and s.take_reply({"kind": "idea", "text": "x"}, NOW + timedelta(days=1))["id"])
-ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/positions", "/replies", "/page", "/page/public", "/daily", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
+ok("no way to write a message over HTTP", set(s.POSTS) == {"/plan", "/signals", "/positions", "/replies", "/page", "/page/public", "/daily", "/directions", "/moves", "/review", "/review/summary", "/meeting/propose", "/meeting/vote", "/meeting/close"})
 
 # ---- demo orders, with a pretended EA: the same files, no MT4
 import orders as o
@@ -322,6 +322,29 @@ with s.database() as db: o.switch(db, "on")
 ok("on ends it", not o.flattening(s.database()))
 with s.database() as db: o.switch(db, "off")
 clean()
+
+# ---- notices for Discord
+import json
+noon = datetime(2027, 3, 3, 4, 25, tzinfo=timezone.utc)  # a Wednesday, with no plans of other tests near it
+def put_plan(trader, symbol, at, ways, scenario="W1もD1も下向き。戻りを待つ。"):
+    with s.database() as db:
+        db.execute("INSERT INTO plans VALUES(?,?,?,?,?,1,0,'ok','[]',?,'x')", (f"N-{trader}-{symbol}-{at}", symbol, trader, at.isoformat(), at.isoformat(),
+                   json.dumps({"directions": dict(zip(("W1", "D1", "H4", "H1"), ways)), "scenario": scenario})))
+put_plan("claude", "GBPUSD#", noon - timedelta(hours=6), ["up"] * 4)
+put_plan("claude", "GBPUSD#", noon - timedelta(minutes=9), ["down", "down", "neutral", "up"])
+note = s.directions_text({}, now=noon)
+ok("directions with the first sentence", "`GBPUSD# ` W1↓ D1↓ H4→ H1↑\n> W1もD1も下向き\n" in note["text"] and note["send"] == 1 and "03/03 13:25 JST" in note["text"])
+ok("a missing plan is named", note["text"].count("今回は作れませんでした") == 5)
+ok("a run without any plan is told too", s.directions_text({}, now=noon + timedelta(hours=6))["send"] == 1)
+ok("silent at the weekend", s.directions_text({}, now=datetime(2027, 3, 6, 4, 25, tzinfo=timezone.utc))["send"] == 0)
+for t_ in s.TRADERS:
+    for x_ in s.SYMBOLS: put_plan(t_, x_, noon - timedelta(minutes=5), ["up"] * 4, "長" * 500)
+ok("it fits into one message", len(s.directions_text({}, now=noon)["text"]) < 1900)
+with s.database() as db: db.execute("delete from plans where id like 'N-%'")
+asked_ = []
+def moving(count): return lambda path, post=False, seconds=0: asked_.append(path) or {"count": count, "message": "USDJPY 大きく動いた"}
+ok("a sharp move is sent", s.moves_text({}, fetch=moving(1)) == {"text": "⚡ 急な値動き\nUSDJPY 大きく動いた", "send": 1} and asked_ == ["/collect", "/market-moves/check"])
+ok("no move, no message", s.moves_text({}, fetch=moving(0))["send"] == 0)
 
 # ---- RSI and ATR for muse
 import indicators as ind

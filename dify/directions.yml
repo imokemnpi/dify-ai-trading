@@ -1,0 +1,531 @@
+{
+ "app": {
+  "name": "[自動] FX 方向予測（Discord）",
+  "description": "方針づくりの10分後に、2人の方向（W1・D1・H4・H1）をDiscordに送る。作れなかった銘柄も書く。AIは呼ばない。",
+  "icon": "🧭",
+  "icon_background": "#E4F7F1",
+  "icon_type": "emoji",
+  "mode": "workflow",
+  "use_icon_as_answer_icon": false
+ },
+ "dependencies": [
+  {
+   "type": "marketplace",
+   "value": {
+    "marketplace_plugin_unique_identifier": "langgenius/discord:0.0.11@c1faacfb6400703b4fa119fabf2d2729bfe64b90f18255ad2ce9ac431193f2cc"
+   }
+  }
+ ],
+ "kind": "app",
+ "version": "0.7.0",
+ "workflow": {
+  "conversation_variables": [],
+  "environment_variables": [
+   {
+    "id": "66db05a4-a618-5745-a0a4-a20176fbaf54",
+    "name": "DISCORD_WEBHOOK",
+    "value_type": "secret",
+    "value": "",
+    "description": "送り先のDiscordのWebhook URL",
+    "selector": [
+     "env",
+     "DISCORD_WEBHOOK"
+    ]
+   }
+  ],
+  "features": {},
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "type": "custom",
+     "position": {
+      "x": 40,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 40,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "trigger-schedule",
+      "title": "7:25 から6時間ごと（日本時間）",
+      "mode": "cron",
+      "frequency": null,
+      "cron_expression": "25 1,7,13,19 * * 1-6",
+      "visual_config": null,
+      "timezone": "Asia/Tokyo"
+     }
+    },
+    {
+     "id": "collect",
+     "type": "custom",
+     "position": {
+      "x": 340,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 340,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "template-transform",
+      "title": "頼む内容（空）",
+      "template": "{}",
+      "variables": []
+     }
+    },
+    {
+     "id": "made",
+     "type": "custom",
+     "position": {
+      "x": 640,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 640,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "http-request",
+      "title": "2人の方向をまとめる",
+      "method": "post",
+      "url": "http://fx-strategy:8090/directions",
+      "authorization": {
+       "type": "no-auth",
+       "config": null
+      },
+      "headers": "Content-Type:application/json",
+      "params": "",
+      "body": {
+       "type": "raw-text",
+       "data": [
+        {
+         "id": "b",
+         "key": "",
+         "type": "text",
+         "value": "{{#collect.output#}}"
+        }
+       ]
+      },
+      "timeout": {
+       "connect": 10,
+       "read": 200,
+       "write": 20,
+       "max_connect_timeout": 0,
+       "max_read_timeout": 0,
+       "max_write_timeout": 0
+      },
+      "retry_config": {
+       "retry_enabled": false,
+       "max_retries": 1,
+       "retry_interval": 1000
+      },
+      "variables": []
+     }
+    },
+    {
+     "id": "message",
+     "type": "custom",
+     "position": {
+      "x": 940,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 940,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "結果を読む",
+      "code_language": "python3",
+      "code": "import json\n\ndef main(status: int, body: str) -> dict:\n    if status != 200:\n        raise ValueError(\"文章を作れませんでした：\" + body[:200])\n    data = json.loads(body)\n    return {\"text\": data[\"text\"], \"send\": data[\"send\"]}\n",
+      "variables": [
+       {
+        "variable": "status",
+        "value_selector": [
+         "made",
+         "status_code"
+        ],
+        "value_type": "number"
+       },
+       {
+        "variable": "body",
+        "value_selector": [
+         "made",
+         "body"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       },
+       "send": {
+        "type": "number",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "any",
+     "type": "custom",
+     "position": {
+      "x": 1240,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1240,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "if-else",
+      "title": "市場が開いている時だけ送る",
+      "cases": [
+       {
+        "case_id": "true",
+        "id": "true",
+        "logical_operator": "and",
+        "conditions": [
+         {
+          "id": "c",
+          "varType": "number",
+          "variable_selector": [
+           "message",
+           "send"
+          ],
+          "comparison_operator": "=",
+          "value": "1"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "discord",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 220
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 220
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "tool",
+      "title": "Discordに送る",
+      "provider_id": "langgenius/discord/discord",
+      "provider_type": "builtin",
+      "provider_name": "langgenius/discord/discord",
+      "tool_name": "discord_webhook",
+      "tool_label": "Discord Webhook",
+      "tool_description": "",
+      "is_team_authorization": true,
+      "plugin_id": "langgenius/discord",
+      "plugin_unique_identifier": "langgenius/discord:0.0.11@c1faacfb6400703b4fa119fabf2d2729bfe64b90f18255ad2ce9ac431193f2cc",
+      "tool_node_version": "2",
+      "paramSchemas": [],
+      "params": {},
+      "output_schema": null,
+      "tool_parameters": {
+       "content": {
+        "type": "mixed",
+        "value": "{{#message.text#}}"
+       },
+       "username": {
+        "type": "mixed",
+        "value": "FX 方向予測"
+       }
+      },
+      "tool_configurations": {
+       "webhook_url": {
+        "type": "mixed",
+        "value": "{{#env.DISCORD_WEBHOOK#}}"
+       }
+      }
+     }
+    },
+    {
+     "id": "sent",
+     "type": "custom",
+     "position": {
+      "x": 1840,
+      "y": 300
+     },
+     "positionAbsolute": {
+      "x": 1840,
+      "y": 300
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "code",
+      "title": "送れたか確かめる",
+      "code_language": "python3",
+      "code": "def main(answer: str, text: str) -> dict:\n    if \"successfully\" not in answer:\n        raise ValueError(\"Discordに送れませんでした。環境変数 DISCORD_WEBHOOK を確かめてください\")\n    return {\"text\": text}\n",
+      "variables": [
+       {
+        "variable": "answer",
+        "value_selector": [
+         "discord",
+         "text"
+        ],
+        "value_type": "string"
+       },
+       {
+        "variable": "text",
+        "value_selector": [
+         "message",
+         "text"
+        ],
+        "value_type": "string"
+       }
+      ],
+      "outputs": {
+       "text": {
+        "type": "string",
+        "children": null
+       }
+      }
+     }
+    },
+    {
+     "id": "end",
+     "type": "custom",
+     "position": {
+      "x": 2140,
+      "y": 220
+     },
+     "positionAbsolute": {
+      "x": 2140,
+      "y": 220
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "送った文章",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "sent",
+         "text"
+        ],
+        "value_type": "string"
+       }
+      ]
+     }
+    },
+    {
+     "id": "quiet",
+     "type": "custom",
+     "position": {
+      "x": 1540,
+      "y": 460
+     },
+     "positionAbsolute": {
+      "x": 1540,
+      "y": 460
+     },
+     "width": 244,
+     "height": 90,
+     "sourcePosition": "right",
+     "targetPosition": "left",
+     "data": {
+      "desc": "",
+      "selected": false,
+      "type": "end",
+      "title": "送らずに終わる",
+      "outputs": [
+       {
+        "variable": "text",
+        "value_selector": [
+         "message",
+         "text"
+        ],
+        "value_type": "string"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-collect",
+     "source": "start",
+     "sourceHandle": "source",
+     "target": "collect",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "trigger-schedule",
+      "targetType": "template-transform",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "collect-made",
+     "source": "collect",
+     "sourceHandle": "source",
+     "target": "made",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "template-transform",
+      "targetType": "http-request",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "made-message",
+     "source": "made",
+     "sourceHandle": "source",
+     "target": "message",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "http-request",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "message-any",
+     "source": "message",
+     "sourceHandle": "source",
+     "target": "any",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "if-else",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "any-discord",
+     "source": "any",
+     "sourceHandle": "true",
+     "target": "discord",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "if-else",
+      "targetType": "tool",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "any-quiet",
+     "source": "any",
+     "sourceHandle": "false",
+     "target": "quiet",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "if-else",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "discord-sent",
+     "source": "discord",
+     "sourceHandle": "source",
+     "target": "sent",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "tool",
+      "targetType": "code",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    },
+    {
+     "id": "sent-end",
+     "source": "sent",
+     "sourceHandle": "source",
+     "target": "end",
+     "targetHandle": "target",
+     "type": "custom",
+     "zIndex": 0,
+     "data": {
+      "sourceType": "code",
+      "targetType": "end",
+      "isInIteration": false,
+      "isInLoop": false
+     }
+    }
+   ],
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 0.7
+   }
+  }
+ }
+}

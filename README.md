@@ -27,7 +27,7 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 - First import: run `dify/install.py` inside the `dify-api-1` container (usage is at the top of the file). It creates the knowledge and imports `make-plan.yml` with the IDs filled in by `build.py`. It does nothing if something with the same name already exists.
 - Create the import files with `python -X utf8 dify/build.py <ID of FX 指示書> <ID of ぜじへの指示> <ID of FX 振り返りの指示> <ID of FX 経験則の会議の指示>`. Publish with `install.py publish <app name>`, which first turns off the page that opens without a login.
 - The `[ ]` at the start of a workflow name, and its tag, say who uses it: `muse` is read by the agent from outside, `claude` and `chatgpt` are where those two do the work. `install.py label` sets them.
-- Rebuild: `docker build -t fx-strategy:21 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
+- Rebuild: `docker build -t fx-strategy:22 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
 
 ## Plans
 
@@ -63,6 +63,9 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 - Daily results (`page.daily`, `dify/daily.yml`): at 0:08 every day the page is uploaded to GitHub (`running-history`), then the day's results and the link are posted to Discord. Nothing is posted on a day without activity. If the upload fails, the post says so instead of giving a link. The published page leaves out the agent's replies.
   - The page passes through Dify's HTTP node as text. The default limit of 1 MB is too small, so Dify's `.env` contains `HTTP_REQUEST_NODE_MAX_TEXT_SIZE=10485760` (10 MB).
   - Set `GITHUB_TOKEN` (only `running-history`, Contents: read and write) and `DISCORD_WEBHOOK` in this workflow's environment variables. Importing `daily.yml` again empties them, so enter them again afterwards.
+- Directions to Discord (`dify/directions.yml`): 10 minutes after each planning run, both AIs' directions with the first sentence of their scenario. A plan that could not be made is named. Nothing is posted while the market is closed.
+- Sharp moves to Discord (`dify/moves.yml`): every 5 minutes; posts only when a symbol moved far more than usual within 5 minutes, 15 minutes or an hour. `fx-analyzer` judges the moves.
+- Each of these workflows has its own `DISCORD_WEBHOOK` environment variable. Importing a file again empties it.
 - Daily copy (`daily.py`): the first time it runs after 7:00 Japan time, the plans, trades, reviews and rules are copied to `C:\FX-Analyzer-backup\fx-strategy`. 30 days are kept. The copy is on the same PC, so it does not protect against a disk failure.
 
 ## Messages to the agent
