@@ -566,6 +566,7 @@ import base64
 out = s.public_page({"file": got["file"], "sha": "abc"}); html = base64.b64decode(out["content"]).decode()
 open_data = js.loads(re.search(r'id="data">(.*?)</script>', html, re.S).group(1))
 ok("the public page leaves Muse's replies out", open_data["replies"] == [] and open_data["public"] and len(open_data["plans"]) == len(data["plans"]) and out["sha"] == "abc" and data["replies"])
+ok("no private address in the commit", all(out[k]["email"].endswith("@users.noreply.github.com") for k in ("author", "committer")))
 ok("a first page has no old version", "sha" not in s.public_page({"file": got["file"], "sha": ""}))
 for bad in ("../plans.sqlite3", "FX-Trade-2026-1214-1218.HTML/../x", None):
     try: s.public_page({"file": bad}); ok("only result pages go out", False)

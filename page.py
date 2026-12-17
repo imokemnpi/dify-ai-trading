@@ -89,11 +89,14 @@ def write(data, now):
     return target.name
 
 
+WRITER = {"name": "imokemnpi", "email": "291474639+imokemnpi@users.noreply.github.com"}  # without this GitHub shows the private address of the account
+
+
 def public(file, sha):
     """What GitHub's "create or update a file" call takes. Anyone can read that page, so Muse's free text is left out."""
     data = json.loads((FOLDER / file).read_text(encoding="utf-8").split('id="data">', 1)[1].split("</script>", 1)[0])
     content = base64.b64encode(render({**data, "replies": [], "public": True}).encode()).decode()
-    return {"message": f"Update {file}", "branch": "main", "content": content, **({"sha": sha} if sha else {})}
+    return {"committer": WRITER, "author": WRITER, "message": f"Update {file}", "branch": "main", "content": content, **({"sha": sha} if sha else {})}
 
 
 SIDES, ENDS = {"buy": "買い", "sell": "売り"}, {"target": "利確", "stop": "損切り", "closed": "途中決済", "trail": "動かしたSLで決済"}

@@ -27,7 +27,7 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 - First import: run `dify/install.py` inside the `dify-api-1` container (usage is at the top of the file). It creates the knowledge and imports `make-plan.yml` with the IDs filled in by `build.py`. It does nothing if something with the same name already exists.
 - Create the import files with `python -X utf8 dify/build.py <ID of FX 指示書> <ID of ぜじへの指示> <ID of FX 振り返りの指示> <ID of FX 経験則の会議の指示>`. Publish with `install.py publish <app name>`, which first turns off the page that opens without a login.
 - The `[ ]` at the start of a workflow name, and its tag, say who uses it: `muse` is read by the agent from outside, `claude` and `chatgpt` are where those two do the work. `install.py label` sets them.
-- Rebuild: `docker build -t fx-strategy:20 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
+- Rebuild: `docker build -t fx-strategy:21 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
 
 ## Plans
 
