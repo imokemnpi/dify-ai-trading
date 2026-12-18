@@ -47,7 +47,7 @@ DB = Path(os.environ.get("FX_STRATEGY_DB", "/data/plans.sqlite3"))
 TOKEN_FILE = Path("/home/node/.claude/oauth-token")
 SYMBOLS = ("GOLD#", "USDJPY#", "GBPUSD#")
 TRADERS = ("claude", "codex")
-BARS = {"W1": 40, "D1": 60, "H4": 60, "H1": 72, "M15": 48}
+BARS = {"W1": 100, "D1": 100, "H4": 100, "H1": 100, "M15": 100}  # what muse reads; the planners get their own counts
 # MT4 colours the user draws per timeframe (the same as in workflow_runs.py).
 LINE_FRAMES = {14772545: "H1", 13458026: "H4", 128: "D1", 8421376: "W1"}
 TOTAL_SECONDS = 110  # for one whole request: Dify's proxy gives up after 120
@@ -59,7 +59,7 @@ CODEX_OFF = ("shell_tool", "unified_exec", "view_image", "code_mode_host", "apps
              "goals", "tool_suggest", "skill_search", "skill_mcp_dependency_install", "sleep_tool")
 MAX_HOURS = 24
 PAUSE = timedelta(minutes=75)  # gold stops for an hour every day (7:00-8:00 in Japan in winter), right when the 7:15 plans are made
-SHORT = ("M5", "M15", "H1")  # the frames that get RSI and ATR, only for muse
+SHORT = ("M5", "M15", "H1", "H4")  # the frames that get RSI and ATR, only for muse
 LOCKS = {name: Lock() for name in TRADERS}
 COLLECT_LOCK = Lock()
 SNAPSHOT = {"at": None, "charts": None}
@@ -145,7 +145,7 @@ def market_text(chart, now, frames=BARS, extra=()):
     added, words = {}, []
     for frame in extra:
         bars = chart["bars"][frame][::-1]
-        if frame != "H1":
+        if frame in ("M5", "M15"):  # the turns and divergence are for the short frames only
             words += indicators.told(frame, bars, indicators.rsi(bars))
         added[frame] = {b["open_time"]: ["-" if r is None else f"{r:.1f}", "-" if a is None else f"{a / pip:.1f}"]
                         for b, r, a in zip(bars, indicators.rsi(bars), indicators.atr(bars))}
@@ -357,7 +357,7 @@ def with_m5(symbol, deadline, market):
 
 def show_market(symbol, market=market, now=None):
     chart = with_m5(known(symbol), time.monotonic() + TOTAL_SECONDS, market)
-    return {"text": market_text(chart, now or datetime.now(timezone.utc), {**BARS, "M5": 60}, SHORT), "price": price(chart),
+    return {"text": market_text(chart, now or datetime.now(timezone.utc), {**BARS, "M5": 100}, SHORT), "price": price(chart),
             "captured_at": chart["captured_at"]}
 
 

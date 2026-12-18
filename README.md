@@ -9,7 +9,7 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 | Dify knowledge `FX 指示書` (FX instructions) | How to make a plan, and the trading method. **Change the content here** (no copy is published) |
 | Dify workflow `[claude・chatgpt] FX 方針づくり` (make plans) | Has both AIs write a new plan. Import file: `dify/make-plan.yml` |
 | Dify workflow `[muse] FX 最新の方針` (latest plans) | Only returns the stored plans that are still valid; calls no AI. Import file: `dify/show-plan.yml` |
-| Dify workflow `[muse] FX 相場データ` (market data) | Candles from W1 to M5, moving averages and hand-drawn lines (`dify/market.yml`). M5, M15 and H1 also carry RSI(14) and ATR(14); M5 and M15 carry the recent swing highs and lows and RSI divergence (`indicators.py`; RSI and ATR are calculated as in MT4; none of this is given to the planners) |
+| Dify workflow `[muse] FX 相場データ` (market data) | Candles from W1 to M5, moving averages and hand-drawn lines (`dify/market.yml`). M5, M15, H1 and H4 also carry RSI(14) and ATR(14); M5 and M15 carry the recent swing highs and lows and RSI divergence (`indicators.py`; RSI and ATR are calculated as in MT4; none of this is given to the planners) |
 | Dify workflow `[muse] FX トレード執行（デモ口座）` (trade execution, demo account) | Checks a trade signal and **places an order on the MT4 demo account** if it passes. A skipped trade is only recorded (`dify/signal.yml`) |
 | Dify workflow `[muse] FX 保有ポジションの見直し` (review open positions) | Shows the profit and the current stop of each open position. Within the rules it moves the stop or closes early (`dify/positions.yml`) |
 | Dify workflow `[muse] FX 価格チェック` (price check) | Returns only the current price and the distance to the plans' price zones, in a few lines (`dify/check.yml`). How close is close enough to read everything is written in the agent's knowledge |
@@ -27,7 +27,7 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 - First import: run `dify/install.py` inside the `dify-api-1` container (usage is at the top of the file). It creates the knowledge and imports `make-plan.yml` with the IDs filled in by `build.py`. It does nothing if something with the same name already exists.
 - Create the import files with `python -X utf8 dify/build.py <ID of FX 指示書> <ID of ぜじへの指示> <ID of FX 振り返りの指示> <ID of FX 経験則の会議の指示>`. Publish with `install.py publish <app name>`, which first turns off the page that opens without a login.
 - The `[ ]` at the start of a workflow name, and its tag, say who uses it: `muse` is read by the agent from outside, `claude` and `chatgpt` are where those two do the work. `install.py label` sets them.
-- Rebuild: `docker build -t fx-strategy:24 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
+- Rebuild: `docker build -t fx-strategy:25 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
 
 ## Plans
 

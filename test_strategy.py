@@ -356,10 +356,10 @@ ok("RSI of a known example", round(ind.rsi(wave(wilder))[14], 1) == 70.5 and rou
 ok("ATR counts gaps", ind.atr(wave([5] * 20))[-1] == 2 and abs(ind.atr(wave([5] * 20 + [8]))[-1] - (13 * 2 + 4) / 14) < 1e-9)
 def long5():
     c = chart5(FLAT, FLAT); at = lambda i, m: (T - timedelta(minutes=m * i)).isoformat()
-    c["bars"] = {**c["bars"], **{f: [{**bar, "open_time": at(i, m), "close": 1.28 + i % 3 * 0.0001} for i in range(90)] for f, m in (("M5", 5), ("M15", 15), ("H1", 60))}}
+    c["bars"] = {**c["bars"], **{f: [{**bar, "open_time": at(i, m), "close": 1.28 + i % 3 * 0.0001} for i in range(90)] for f, m in (("M5", 5), ("M15", 15), ("H1", 60), ("H4", 240))}}
     return c
 shown = s.show_market("GBPUSD#", market=lambda x, d: long5(), now=T)["text"]
-ok("muse gets them on the short frames", shown.count("RSI14,ATR14") == 3 and "短期の目安" in shown and "M5 RSI " in shown and "pips" in shown.split("### W1")[0])
+ok("muse gets them on the short frames", shown.count("RSI14,ATR14") == 4 and "H4 RSI " in shown and "H4 直近の折り返し" not in shown and "短期の目安" in shown and "M5 RSI " in shown and "pips" in shown.split("### W1")[0])
 ok("every short row has them", all(len(r.split(",")) == 9 for r in shown.split("### M5")[1].split("\n\n")[0].splitlines()[1:]))
 def zig(*closes, **kw): return [{**b, "is_closed": True, "open_time": f"2026-12-16T{i // 12:02}:{i % 12 * 5:02}:00+00:00"} for i, b in enumerate(wave(closes))]
 hill = zig(*range(1, 11), 9, 8, 7, 6, 7, 8, 9)
