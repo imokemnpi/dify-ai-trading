@@ -143,7 +143,7 @@ hits = lambda x, d: chart5(FLAT, FLAT) if x == "GBPUSD#" else chart5((1.2852, 1.
 ok("other symbols are settled first", s.take_signal(GOOD, market=hits, now=T)["status"] == "accepted"
    and s.database().execute("select count(*) from signals where result='stop'").fetchone()[0] == 2)
 clean(); other("GOLD#"); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (1, 2)]
-ok("a loss found on another symbol stops the day", "3連敗" in s.take_signal(GOOD, market=hits, now=T)["text"])
+ok("losses never stop the day", s.take_signal(GOOD, market=hits, now=T)["status"] == "accepted")
 def no_gold(x, d):
     if x == "GOLD#": raise s.PlanError(503, "market_data_stale")
     return chart5(FLAT, FLAT)
@@ -151,11 +151,11 @@ clean(); other("GOLD#")
 got = s.take_signal(GOOD, market=no_gold, now=T)
 ok("another symbol cannot be read", got["status"] == "rejected" and "GOLD#" in got["text"])
 clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (1, 2, 3)]
-got = send()["text"]; ok("three losses and -3R stop the day", "3連敗" in got and "-3R" in got)
+got = send(); ok("three losses and -3R do not stop it", got["status"] == "accepted" and "停止" not in got["text"])
 clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (20, 21, 22)]
 ok("the next day it goes on", send()["status"] == "accepted")
 clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (2, 3, 4)]; put(2.0, (T - timedelta(hours=1)).isoformat(), result="target")
-ok("a later win does not lift the stop", "3連敗" in send()["text"])
+ok("losses then a win: still open", send()["status"] == "accepted")
 ok("the H1 candle in which the plan was made counts once closed", "やめる条件" in send(chart=chart5(FLAT, FLAT,
    h1=[{**bar, "close": 1.291, "open_time": (T - timedelta(hours=1)).isoformat()}]))["text"])
 sig = {"created": T.isoformat(), "expires": (T + timedelta(minutes=60)).isoformat(), "action": "sell", "entry_type": "limit", "entry": 1.285, "stop": 1.287, "target": 1.281}
@@ -214,7 +214,7 @@ ok("the plan's end", "やめる条件が成立" in (got := look(FLAT, h1=[{**bar
 ok("no plan left", "有効な方針は今ありません" in look(FLAT, at=T + timedelta(days=3))["text"])
 send(); ok("my own open signal", look(FLAT, FLAT)["open"] == 1)
 clean(); [put(-1.0, (T - timedelta(hours=k)).isoformat()) for k in (1, 2, 3)]
-ok("a stopped day is said", "停止中" in look(FLAT)["text"])
+ok("no stop is said after losses", "停止" not in look(FLAT)["text"])
 clean()
 import messages as m
 from contextlib import closing

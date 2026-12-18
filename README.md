@@ -27,7 +27,7 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 - First import: run `dify/install.py` inside the `dify-api-1` container (usage is at the top of the file). It creates the knowledge and imports `make-plan.yml` with the IDs filled in by `build.py`. It does nothing if something with the same name already exists.
 - Create the import files with `python -X utf8 dify/build.py <ID of FX 指示書> <ID of ぜじへの指示> <ID of FX 振り返りの指示> <ID of FX 経験則の会議の指示>`. Publish with `install.py publish <app name>`, which first turns off the page that opens without a login.
 - The `[ ]` at the start of a workflow name, and its tag, say who uses it: `muse` is read by the agent from outside, `claude` and `chatgpt` are where those two do the work. `install.py label` sets them.
-- Rebuild: `docker build -t fx-strategy:23 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
+- Rebuild: `docker build -t fx-strategy:24 .`, then `docker rm -f fx-strategy`, then `start.ps1`. The tests are in `test_strategy.py`.
 
 ## Plans
 
@@ -39,7 +39,7 @@ The workflows, the knowledge and the texts they show are in Japanese. Their name
 
 ## Signals and demo orders
 
-- Signal check (`signals.py`): the entry must be inside a price zone of a valid plan, the plan's invalidation condition must not have been met, and the target must be at least 1.5 times the stop distance. At most one undecided signal per symbol and two in total. After 3 losses in a row, or -3R in a day, trading stops until the next day in Japan.
+- Signal check (`signals.py`): the entry must be inside a price zone of a valid plan, the plan's invalidation condition must not have been met, and the target must be at least 1.5 times the stop distance. At most one undecided signal per symbol and two in total. There is no daily stop after losses: when to stand aside is part of the method in the instructions, not a fixed rule (removed 2026-12-18).
 - Results: if one M5 candle touches both the stop and the target, it counts as a loss. Spread is not included. Only closed candles decide, and a candle that crosses the expiry does not trigger an entry.
 - Demo orders (`orders.py`): it talks to the EA `FxAiTrader` running in MT4 only through files in `/trade`. The EA trades on demo accounts only. The magic number is 2601 for Claude's plans and 2602 for ChatGPT's. The previous system used the same numbers, so **never run both at once**. One trade risks 0.5% of the balance. Market orders are not available.
   - Status: `docker exec fx-strategy python /app/orders.py status`

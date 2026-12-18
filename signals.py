@@ -12,7 +12,7 @@ from threading import Lock
 import orders
 
 ACTIONS, ENTRIES = ("buy", "sell", "skip"), ("market", "limit", "stop")
-MIN_RATIO, MAX_OPEN, MAX_LOSSES, MAX_DAY_R, MAX_MINUTES = 1.5, 2, 3, -3.0, 24 * 60
+MIN_RATIO, MAX_OPEN, MAX_MINUTES = 1.5, 2, 24 * 60
 OPEN = ("waiting", "entered")
 RESULTS = {"waiting": "入る価格を待っている", "entered": "入った後、決着待ち", "target": "利確に届いた", "stop": "損切りに届いた",
            "expired": "入らないまま期限切れ", "unknown": "足が残っておらず判定できない",
@@ -78,21 +78,6 @@ def settle(db, symbol, chart):
                    (*outcome(row, chart["bars"]["M5"], when(chart["captured_at"])), row["id"]))
 
 
-def halted(decided, now):
-    """Why no more signals are taken today. decided: oldest first. Once reached, a later win does not lift it."""
-    day = lambda t: t.astimezone(JST).date()
-    total, streak, why = 0.0, 0, set()
-    for d in decided:
-        today = day(when(d["closed"])) == day(now)
-        streak = streak + 1 if d["r"] < 0 else 0
-        total += d["r"] if today else 0
-        if today and total <= MAX_DAY_R + 1e-9:
-            why.add(f"今日の合計が{MAX_DAY_R:g}Rに達したので、日本時間の翌日まで停止")
-        if today and streak >= MAX_LOSSES:
-            why.add(f"{MAX_LOSSES}連敗したので、日本時間の翌日まで停止")
-    return sorted(why)
-
-
 def numbers(body):
     values = [body.get(k) for k in ("entry", "stop", "target")]
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v < 1e7 for v in values):
@@ -139,7 +124,6 @@ def check(signal, plan, chart, price, undecided, decided, now):
         bad.append("この銘柄には、まだ決着していないシグナルがある")
     if len(undecided) >= MAX_OPEN:
         bad.append(f"決着していないシグナルが全体で{MAX_OPEN}つある")
-    bad += halted(decided, now)
     return bad
 
 
@@ -224,8 +208,6 @@ def glance(db, chart, price, plans, now):
     mine = db.execute("SELECT * FROM signals WHERE symbol=? AND result IN ('waiting','entered')", (symbol,)).fetchall()
     out += [f"決着していないシグナル：{'買い' if r['action'] == 'buy' else '売り'} {r['entry']}（{RESULTS[r['result']]}）" for r in mine] \
         or ["決着していないシグナル：なし"]
-    decided = [dict(d) for d in db.execute("SELECT * FROM signals WHERE r IS NOT NULL ORDER BY closed, created").fetchall()]
-    out += [f"**停止中：{why}**" for why in halted(decided, now)]
     out.append(f"使える価格帯までの最短：{min(near):.1f} pips" if near else "使える価格帯：なし")
     return {"text": "\n".join(out), "nearest": min(near) if near else None, "open": len(mine)}
 
